@@ -25,13 +25,14 @@ import {
  * To add a view: add an entry to VIEWS, then render it below.
  */
 
-type ViewId = "logins";
+type ViewId = "logins" | "emails";
 
 const VIEWS: { id: ViewId; label: { en: string; zh: string } }[] = [
   { id: "logins", label: { en: "Store & HQ logins", zh: "店铺与总部登录" } },
+  { id: "emails", label: { en: "Store internal emails", zh: "店铺内部邮箱" } },
 ];
 
-interface LoginRow {
+interface BaseRow {
   type: "store" | "hq";
   id: string;
   business_id: string | null;
@@ -40,8 +41,21 @@ interface LoginRow {
   customer_name: string;
   hq_name: string;
   status: string;
+}
+
+interface LoginRow extends BaseRow {
   logins: { username: string; password: string }[];
 }
+
+// Emails view: stores only. internal_email is the login email of the account
+// that owns the store's business; customer_email is the customer's own address.
+interface EmailRow extends BaseRow {
+  internal_email: string;
+  customer_email: string;
+}
+
+type Row = LoginRow | EmailRow;
+const isLoginRow = (r: Row): r is LoginRow => Array.isArray((r as LoginRow).logins);
 
 /* ─── Styles ─── */
 
@@ -204,11 +218,12 @@ export default function QuickListsPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [view, setView] = useState<ViewId>("logins");
-  const [rows, setRows] = useState<LoginRow[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | "store" | "hq">("all");
   const [loginFilter, setLoginFilter] = useState<"all" | "with" | "without">("all");
+  const [emailFilter, setEmailFilter] = useState<"all" | "with" | "without">("all");
   const [showAll, setShowAll] = useState(false);
   // Same default as Store Management: stores with no status are half-made
   // records and stay hidden unless asked for. HQs are always listed, as on
@@ -227,6 +242,8 @@ export default function QuickListsPage() {
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
+    // Drop the previous view's rows so they are never drawn with this view's columns
+    setRows([]);
     try {
       const res = await axios.post(`/api/lists/${view}`, { token });
       setRows(res.data?.data || []);
@@ -245,20 +262,29 @@ export default function QuickListsPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (typeFilter !== "all" && r.type !== typeFilter) return false;
       if (!includeNoStatus && r.type === "store" && !r.status) return false;
-      if (loginFilter === "with" && r.logins.length === 0) return false;
-      if (loginFilter === "without" && r.logins.length > 0) return false;
+      const extra: string[] = [];
+      if (isLoginRow(r)) {
+        if (typeFilter !== "all" && r.type !== typeFilter) return false;
+        if (loginFilter === "with" && r.logins.length === 0) return false;
+        if (loginFilter === "without" && r.logins.length > 0) return false;
+        extra.push(...r.logins.map((l) => l.username));
+      } else {
+        if (emailFilter === "with" && !r.internal_email) return false;
+        if (emailFilter === "without" && r.internal_email) return false;
+        extra.push(r.internal_email, r.customer_email);
+      }
       if (!q) return true;
-      return [r.name, r.business_name, r.customer_name, r.hq_name, ...r.logins.map((l) => l.username)]
+      return [r.name, r.business_name, r.customer_name, r.hq_name, ...extra]
         .some((v) => (v || "").toLowerCase().includes(q));
     });
-  }, [rows, search, typeFilter, loginFilter, includeNoStatus]);
+  }, [rows, search, typeFilter, loginFilter, emailFilter, includeNoStatus]);
 
   const counts = useMemo(() => ({
     stores: filtered.filter((r) => r.type === "store").length,
     hqs: filtered.filter((r) => r.type === "hq").length,
-    logins: filtered.reduce((n, r) => n + r.logins.length, 0),
+    logins: filtered.reduce((n, r) => n + (isLoginRow(r) ? r.logins.length : 0), 0),
+    emails: filtered.filter((r) => !isLoginRow(r) && !!r.internal_email).length,
   }), [filtered]);
 
   const copy = async (value: string, label: string) => {
@@ -288,7 +314,7 @@ export default function QuickListsPage() {
   if (!allowed) return null;
 
   const title = zh ? "快速列表" : "Quick Lists";
-  const detailHref = (r: LoginRow) =>
+  const detailHref = (r: Row) =>
     r.type === "hq" ? `/admin/hq/${r.id}` : r.business_id ? `/admin/businesses/${r.business_id}` : null;
 
   return (
@@ -314,22 +340,34 @@ export default function QuickListsPage() {
             <SearchInput
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={zh ? "搜索店铺、客户、总部或用户名" : "Search store, customer, HQ or username"}
+              placeholder={view === "emails"
+                ? (zh ? "搜索店铺、客户、总部或邮箱" : "Search store, customer, HQ or email")
+                : (zh ? "搜索店铺、客户、总部或用户名" : "Search store, customer, HQ or username")}
             />
-            <FilterSelect value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}>
-              <option value="all">{zh ? "店铺和总部" : "Stores & HQs"}</option>
-              <option value="store">{zh ? "仅店铺" : "Stores only"}</option>
-              <option value="hq">{zh ? "仅总部" : "HQs only"}</option>
-            </FilterSelect>
-            <FilterSelect value={loginFilter} onChange={(e) => setLoginFilter(e.target.value as typeof loginFilter)}>
-              <option value="all">{zh ? "全部" : "Any login"}</option>
-              <option value="with">{zh ? "有登录" : "Has a login"}</option>
-              <option value="without">{zh ? "无登录" : "No login"}</option>
-            </FilterSelect>
-            <ToggleLabel>
-              <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-              {zh ? "显示所有密码" : "Show passwords"}
-            </ToggleLabel>
+            {view === "logins" ? (
+              <>
+                <FilterSelect value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}>
+                  <option value="all">{zh ? "店铺和总部" : "Stores & HQs"}</option>
+                  <option value="store">{zh ? "仅店铺" : "Stores only"}</option>
+                  <option value="hq">{zh ? "仅总部" : "HQs only"}</option>
+                </FilterSelect>
+                <FilterSelect value={loginFilter} onChange={(e) => setLoginFilter(e.target.value as typeof loginFilter)}>
+                  <option value="all">{zh ? "全部" : "Any login"}</option>
+                  <option value="with">{zh ? "有登录" : "Has a login"}</option>
+                  <option value="without">{zh ? "无登录" : "No login"}</option>
+                </FilterSelect>
+                <ToggleLabel>
+                  <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+                  {zh ? "显示所有密码" : "Show passwords"}
+                </ToggleLabel>
+              </>
+            ) : (
+              <FilterSelect value={emailFilter} onChange={(e) => setEmailFilter(e.target.value as typeof emailFilter)}>
+                <option value="all">{zh ? "全部" : "Any email"}</option>
+                <option value="with">{zh ? "有内部邮箱" : "Has internal email"}</option>
+                <option value="without">{zh ? "无内部邮箱" : "No internal email"}</option>
+              </FilterSelect>
+            )}
             <ToggleLabel>
               <input type="checkbox" checked={includeNoStatus} onChange={(e) => setIncludeNoStatus(e.target.checked)} />
               {zh ? "包含无状态账户" : "Include accounts with no status"}
@@ -339,9 +377,13 @@ export default function QuickListsPage() {
           <TableContainer>
             {!loading && rows.length > 0 && (
               <Summary>
-                {zh
-                  ? `${counts.stores} 家店铺 · ${counts.hqs} 个总部 · ${counts.logins} 个登录`
-                  : `${counts.stores} stores · ${counts.hqs} HQs · ${counts.logins} logins`}
+                {view === "emails"
+                  ? (zh
+                    ? `${counts.stores} 家店铺 · ${counts.emails} 个有内部邮箱`
+                    : `${counts.stores} stores · ${counts.emails} with an internal email`)
+                  : (zh
+                    ? `${counts.stores} 家店铺 · ${counts.hqs} 个总部 · ${counts.logins} 个登录`
+                    : `${counts.stores} stores · ${counts.hqs} HQs · ${counts.logins} logins`)}
               </Summary>
             )}
             <TableWrapper>
@@ -352,6 +394,48 @@ export default function QuickListsPage() {
                   <EmptyText>{zh ? "没有匹配的记录" : "Nothing matches"}</EmptyText>
                   <EmptySubtext>{zh ? "尝试调整搜索或筛选条件。" : "Try a different search or filter."}</EmptySubtext>
                 </EmptyState>
+              ) : view === "emails" ? (
+                <Table>
+                  <Thead>
+                    <tr>
+                      <Th style={{ width: 40 }}>#</Th>
+                      <Th>{zh ? "店铺" : "Store"}</Th>
+                      <Th>{zh ? "总部" : "HQ"}</Th>
+                      <Th>{zh ? "状态" : "Status"}</Th>
+                      <Th>{zh ? "内部邮箱" : "Internal email"}</Th>
+                      <Th>{zh ? "客户邮箱" : "Customer email"}</Th>
+                    </tr>
+                  </Thead>
+                  <Tbody>
+                    {filtered.map((r, i) => {
+                      if (isLoginRow(r)) return null;
+                      const href = detailHref(r);
+                      const sub = [r.customer_name, r.business_name !== r.name ? r.business_name : ""]
+                        .filter(Boolean).join(" · ");
+                      const emailCell = (value: string, label: string) => value ? (
+                        <LoginLine>
+                          <span>{value}</span>
+                          <IconBtn onClick={() => copy(value, label)} title={zh ? `复制${label}` : `Copy ${label.toLowerCase()}`} aria-label={zh ? `复制${label}` : `Copy ${label.toLowerCase()}`}>
+                            <CopyIcon />
+                          </IconBtn>
+                        </LoginLine>
+                      ) : <Muted>—</Muted>;
+                      return (
+                        <Tr key={`${r.type}-${r.id}`}>
+                          <Td><Muted>{i + 1}</Muted></Td>
+                          <Td>
+                            {href ? <NameLink href={href}>{r.name}</NameLink> : <strong>{r.name}</strong>}
+                            {sub && <Sub>{sub}</Sub>}
+                          </Td>
+                          <Td>{r.hq_name || <Muted>—</Muted>}</Td>
+                          <Td>{r.status ? <StoreStatus $status={r.status}>{STATUS_STYLE[r.status]?.[zh ? "zh" : "en"] || r.status}</StoreStatus> : <Muted>—</Muted>}</Td>
+                          <Td>{emailCell(r.internal_email, zh ? "内部邮箱" : "Internal email")}</Td>
+                          <Td>{emailCell(r.customer_email, zh ? "客户邮箱" : "Customer email")}</Td>
+                        </Tr>
+                      );
+                    })}
+                  </Tbody>
+                </Table>
               ) : (
                 <Table>
                   <Thead>
@@ -367,6 +451,7 @@ export default function QuickListsPage() {
                   </Thead>
                   <Tbody>
                     {filtered.map((r, i) => {
+                      if (!isLoginRow(r)) return null;
                       const href = detailHref(r);
                       const sub = [r.customer_name, r.type === "store" && r.business_name !== r.name ? r.business_name : ""]
                         .filter(Boolean).join(" · ");
