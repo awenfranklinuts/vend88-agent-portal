@@ -72,6 +72,8 @@ interface Store {
   warehouse_only: boolean;
   /** A Central Kitchen of this HQ */
   is_kitchen?: boolean;
+  /** The Central Kitchen this store is assigned to ('' for none) */
+  central_kitchen_id?: string;
   can_open: boolean;
 }
 
@@ -92,6 +94,7 @@ const ACTION_LABELS: Record<string, { en: string; zh: string }> = {
   hq_kitchen_added: { en: "Kitchen added", zh: "新增中央厨房" },
   hq_kitchen_updated: { en: "Kitchen renamed", zh: "中央厨房改名" },
   hq_kitchen_removed: { en: "Kitchen removed", zh: "移除中央厨房" },
+  hq_kitchen_assigned: { en: "Kitchen stores", zh: "厨房供应店铺" },
 };
 
 /* ─── Styles ─── */
@@ -286,7 +289,9 @@ export default function HqDetailPage() {
 
   // One modal at a time; each carries its own error so a refusal (store in
   // flight, wrong customer) is shown where the admin acted, not as a toast.
-  const [modal, setModal] = useState<"" | "edit" | "attach" | "detach" | "delete" | "head" | "kitchen" | "kitchenRemove">("");
+  const [modal, setModal] = useState<"" | "edit" | "attach" | "detach" | "delete" | "head" | "kitchen" | "kitchenRemove" | "kitchenAssign">("");
+  // Stores ticked in the Assign stores modal
+  const [assignIds, setAssignIds] = useState<string[]>([]);
   // The kitchen being renamed or removed; null while adding a new one
   const [kitchen, setKitchen] = useState<Store | null>(null);
   const [kitchenName, setKitchenName] = useState("");
@@ -355,9 +360,12 @@ export default function HqDetailPage() {
       if (opts) setAttachIds(opts.businesses.filter(b => !b.blocked_reason).map(b => b.business_id));
     }
     if (which === "detach" && store) setDetaching(store);
-    if (which === "kitchen" || which === "kitchenRemove") {
+    if (which === "kitchen" || which === "kitchenRemove" || which === "kitchenAssign") {
       setKitchen(store || null);
       setKitchenName(store ? store.name : "");
+    }
+    if (which === "kitchenAssign" && store) {
+      setAssignIds(stores.filter(st => st.central_kitchen_id === store.business_id).map(st => st.business_id));
     }
     if (which === "head") setHeadChoice("new");
   };
@@ -418,6 +426,10 @@ export default function HqDetailPage() {
   // Kitchens get their own card; the Stores card is the head office + stores
   const kitchens = stores.filter(s => s.is_kitchen);
   const storeRows = stores.filter(s => !s.is_kitchen);
+  // Stores a kitchen can supply: not kitchens, not the HQ's own warehouse
+  const assignable = storeRows.filter(s => !s.warehouse_only);
+  const kitchenLabel = (id?: string) => kitchens.find(k => k.business_id === id)?.name || "";
+  const storesOf = (kitchenId: string) => assignable.filter(s => s.central_kitchen_id === kitchenId);
 
   return (
     <MainLayout currentPage={title} onMenuToggle={() => setMobileMenuOpen(!mobileMenuOpen)}>
@@ -542,6 +554,7 @@ export default function HqDetailPage() {
                         <tr>
                           <Th>{zh ? "店铺" : "Store"}</Th>
                           <Th>{zh ? "状态" : "Status"}</Th>
+                          {kitchens.length > 0 && <Th>{zh ? "中央厨房" : "Central Kitchen"}</Th>}
                           {showTeam && <Th>{zh ? "团队" : "Team"}</Th>}
                           <Th>{zh ? "在途调拨" : "Transfers in flight"}</Th>
                           {canManage && <Th>{zh ? "操作" : "Actions"}</Th>}
@@ -558,6 +571,9 @@ export default function HqDetailPage() {
                               <StoreMeta name={s.name} business_name={s.business_name} shop_count={s.shop_count} />
                             </Td>
                             <Td>{s.status ? <StatusBadge $status={s.status}>{s.status}</StatusBadge> : <Muted>—</Muted>}</Td>
+                            {kitchens.length > 0 && (
+                              <Td>{s.warehouse_only ? <Muted>—</Muted> : kitchenLabel(s.central_kitchen_id) || <Muted>{zh ? "未分配" : "Not assigned"}</Muted>}</Td>
+                            )}
                             {showTeam && <Td>{s.team_name || <Muted>{zh ? "直营" : "House"}</Muted>}</Td>}
                             <Td><InFlight $count={s.transfers_in_flight}>{s.transfers_in_flight}</InFlight></Td>
                             {canManage && (
@@ -608,6 +624,7 @@ export default function HqDetailPage() {
                       <Thead>
                         <tr>
                           <Th>{zh ? "中央厨房" : "Kitchen"}</Th>
+                          <Th>{zh ? "供应店铺" : "Supplies"}</Th>
                           <Th>{zh ? "在途调拨" : "Transfers in flight"}</Th>
                           {canManage && <Th>{zh ? "操作" : "Actions"}</Th>}
                         </tr>
@@ -619,10 +636,16 @@ export default function HqDetailPage() {
                               <span style={{ fontWeight: 600 }}>{k.name}</span>
                               <HeadBadge>{zh ? "中央厨房" : "Kitchen"}</HeadBadge>
                             </Td>
+                            <Td>
+                              {storesOf(k.business_id).length
+                                ? storesOf(k.business_id).map(st => st.name).join(" · ")
+                                : <Muted>{zh ? "还没有分配店铺" : "No stores assigned"}</Muted>}
+                            </Td>
                             <Td><InFlight $count={k.transfers_in_flight}>{k.transfers_in_flight}</InFlight></Td>
                             {canManage && (
                               <Td>
                                 <Actions>
+                                  <ActionButton $variant="view" onClick={() => openModal("kitchenAssign", k)}>{zh ? "分配店铺" : "Assign stores"}</ActionButton>
                                   <ActionButton $variant="view" onClick={() => openModal("kitchen", k)}>{zh ? "改名" : "Rename"}</ActionButton>
                                   <ActionButton $variant="delete" onClick={() => openModal("kitchenRemove", k)}>{zh ? "移除" : "Remove"}</ActionButton>
                                 </Actions>
@@ -829,6 +852,53 @@ export default function HqDetailPage() {
                 : run("kitchen/create", { name: kitchenName.trim() }, zh ? "中央厨房已新增" : "Central Kitchen added")}
             >
               {saving ? (zh ? "保存中..." : "Saving...") : kitchen ? (zh ? "保存" : "Save") : (zh ? "新增" : "Add")}
+            </ModalButton>
+          </ModalActions>
+        </ModalContent>
+      </Modal>
+
+      {/* Assign stores to a Central Kitchen */}
+      <Modal $show={modal === "kitchenAssign"} onClick={closeModal}>
+        <ModalContent onClick={e => e.stopPropagation()} style={{ maxWidth: 560 }}>
+          <ModalTitle>{zh ? `分配店铺：${kitchen?.name || ""}` : `Stores supplied by ${kitchen?.name || ""}`}</ModalTitle>
+          <ModalText>
+            {zh
+              ? "每家店铺只能分配给一个中央厨房。勾选已分配给其他厨房的店铺，会把它移到这个厨房。"
+              : "Each store has one Central Kitchen. Ticking a store that another kitchen supplies moves it to this one."}
+          </ModalText>
+          {assignable.length === 0 ? (
+            <EmptyState><EmptyText>{zh ? "该总部还没有店铺" : "This HQ has no stores yet"}</EmptyText></EmptyState>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", margin: "0.5rem 0 1rem" }}>
+              {assignable.map(st => {
+                const other = st.central_kitchen_id && st.central_kitchen_id !== kitchen?.business_id ? kitchenLabel(st.central_kitchen_id) : "";
+                const ticked = assignIds.includes(st.business_id);
+                return (
+                  <label key={st.business_id} style={{ display: "flex", alignItems: "center", gap: "0.625rem", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={ticked}
+                      disabled={saving}
+                      onChange={e => setAssignIds(ids => e.target.checked ? [...ids, st.business_id] : ids.filter(x => x !== st.business_id))}
+                    />
+                    <span style={{ fontWeight: 600, color: "#0a3655" }}>{st.name}</span>
+                    {other && (
+                      <Sub>{ticked ? (zh ? `将从 ${other} 移过来` : `moves from ${other}`) : (zh ? `目前由 ${other} 供应` : `now supplied by ${other}`)}</Sub>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          {modalError && <ErrorText>{modalError}</ErrorText>}
+          <ModalActions>
+            <ModalButton onClick={closeModal} disabled={saving}>{zh ? "取消" : "Cancel"}</ModalButton>
+            <ModalButton
+              $primary
+              disabled={saving || !kitchen}
+              onClick={() => kitchen && run("kitchen/assign", { business_id: kitchen.business_id, business_ids: assignIds }, zh ? "店铺已分配" : "Stores assigned")}
+            >
+              {saving ? (zh ? "保存中..." : "Saving...") : (zh ? "保存" : "Save")}
             </ModalButton>
           </ModalActions>
         </ModalContent>
