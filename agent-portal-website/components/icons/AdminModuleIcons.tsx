@@ -119,3 +119,11 @@ export const ListsIcon = () => (
     <line x1="9" y1="10" x2="9" y2="20"/>
   </svg>
 );
+
+export const AiIcon = () => (
+  <svg {...iconProps}>
+    <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/>
+    <path d="M19 15l.8 1.9 1.9.8-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z"/>
+    <path d="M5 16l.6 1.4 1.4.6-1.4.6L5 20l-.6-1.4L3 18l1.4-.6z"/>
+  </svg>
+);

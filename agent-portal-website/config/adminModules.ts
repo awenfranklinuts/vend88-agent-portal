@@ -3,6 +3,7 @@ import { hasPermission, canSeeAllTeams, type AdminProfile } from "@/context/Auth
 import {
   AdminIcon,
   AgentIcon,
+  AiIcon,
   BusinessIcon,
   CustomersIcon,
   HqIcon,
@@ -32,12 +33,13 @@ export interface LocalizedText {
   zh: string;
 }
 
-export type AdminSectionId = "sales" | "accounts" | "insights" | "system";
+export type AdminSectionId = "sales" | "accounts" | "insights" | "ai" | "system";
 
 export const ADMIN_SECTIONS: { id: AdminSectionId; label: LocalizedText }[] = [
   { id: "sales", label: { en: "Sales", zh: "销售" } },
   { id: "accounts", label: { en: "Accounts", zh: "账户" } },
   { id: "insights", label: { en: "Insights", zh: "数据洞察" } },
+  { id: "ai", label: { en: "AI", zh: "人工智能" } },
   { id: "system", label: { en: "System", zh: "系统" } },
 ];
 
@@ -229,6 +231,23 @@ export const ADMIN_MODULES: AdminModule[] = [
     permission: "manage_businesses",
     internalOnly: true,
     editorHidden: true,
+  },
+
+  // AI
+  {
+    id: "ai",
+    section: "ai",
+    label: { en: "AI Management", zh: "AI 管理" },
+    description: {
+      en: "Set up the AI assistant once and switch it on for each module, starting with the website chat.",
+      zh: "统一设置 AI 助手，并按模块开启，首先是官网聊天。",
+    },
+    href: "/admin/ai",
+    icon: AiIcon,
+    // Super admins have it; admins only when granted. Administrators only
+    // (the API enforces both).
+    permission: "manage_ai",
+    internalOnly: true,
   },
 
   // System

@@ -60,6 +60,7 @@ interface Hq {
   store_count: number;
   store_names: string[];
   own_business: { business_id: string; name: string; warehouse_only: boolean } | null;
+  kitchens?: { business_id: string; name: string }[];
   created_by: string;
   created_at: string | null;
 }
@@ -485,6 +486,12 @@ export default function HqManagementPage() {
                           : (zh ? "未设置" : "None")}
                       </InfoValue>
                     </InfoRow>
+                    {Boolean(hq.kitchens?.length) && (
+                      <InfoRow>
+                        <InfoLabel>{zh ? "中央厨房:" : "Central Kitchen:"}</InfoLabel>
+                        <InfoValue>{hq.kitchens!.map(k => k.name).join(" · ")}</InfoValue>
+                      </InfoRow>
+                    )}
                     <InfoRow>
                       <InfoLabel>{zh ? "客户:" : "Customer:"}</InfoLabel>
                       <InfoValue>{hq.customer_name || "—"}</InfoValue>
@@ -548,7 +555,12 @@ export default function HqManagementPage() {
                         <Td>
                           {hq.username || <Sub>—</Sub>}
                         </Td>
-                        <Td><Count $muted={!hq.store_count}>{hq.store_count}</Count></Td>
+                        <Td>
+                          <Count $muted={!hq.store_count}>{hq.store_count}</Count>
+                          {Boolean(hq.kitchens?.length) && (
+                            <Sub>{zh ? `+ ${hq.kitchens!.length} 个中央厨房` : `+ ${hq.kitchens!.length} kitchen${hq.kitchens!.length === 1 ? "" : "s"}`}</Sub>
+                          )}
+                        </Td>
                         {showTeam && <Td>{hq.team_name || <Sub>{zh ? "直营" : "House"}</Sub>}</Td>}
                         <Td>
                           <ActionButton $variant="view" onClick={e => { e.stopPropagation(); router.push(`/admin/hq/${hq.hq_id}`); }}>

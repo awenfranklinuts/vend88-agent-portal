@@ -52,6 +52,8 @@ interface Hq {
   attributed_to_name: string;
   store_count: number;
   own_business: { business_id: string; name: string; warehouse_only: boolean } | null;
+  /** Central Kitchens: warehouse-only locations that make products and supply the others */
+  kitchens: { business_id: string; name: string }[];
   created_by: string;
   created_at: string | null;
 }
@@ -68,6 +70,8 @@ interface Store {
   is_hq: boolean;
   /** Made for the HQ: no POS shop, can't be detached */
   warehouse_only: boolean;
+  /** A Central Kitchen of this HQ */
+  is_kitchen?: boolean;
   can_open: boolean;
 }
 
@@ -85,6 +89,9 @@ const ACTION_LABELS: Record<string, { en: string; zh: string }> = {
   hq_attached: { en: "Attached", zh: "加入" },
   hq_detached: { en: "Detached", zh: "移出" },
   hq_deleted: { en: "Deleted", zh: "删除" },
+  hq_kitchen_added: { en: "Kitchen added", zh: "新增中央厨房" },
+  hq_kitchen_updated: { en: "Kitchen renamed", zh: "中央厨房改名" },
+  hq_kitchen_removed: { en: "Kitchen removed", zh: "移除中央厨房" },
 };
 
 /* ─── Styles ─── */
@@ -249,9 +256,9 @@ const ActionBadge = styled.span<{ $action: string }>`
   font-size: 0.75rem;
   font-weight: 600;
   text-transform: uppercase;
-  ${p => p.$action === "hq_created" || p.$action === "hq_attached"
+  ${p => p.$action === "hq_created" || p.$action === "hq_attached" || p.$action === "hq_kitchen_added"
     ? "background: rgba(34, 197, 94, 0.12); color: #15803d;"
-    : p.$action === "hq_detached" || p.$action === "hq_deleted"
+    : p.$action === "hq_detached" || p.$action === "hq_deleted" || p.$action === "hq_kitchen_removed"
       ? "background: rgba(239, 68, 68, 0.12); color: #991b1b;"
       : "background: rgba(59, 130, 246, 0.12); color: #1e40af;"}
 `;
@@ -279,7 +286,10 @@ export default function HqDetailPage() {
 
   // One modal at a time; each carries its own error so a refusal (store in
   // flight, wrong customer) is shown where the admin acted, not as a toast.
-  const [modal, setModal] = useState<"" | "edit" | "attach" | "detach" | "delete" | "head">("");
+  const [modal, setModal] = useState<"" | "edit" | "attach" | "detach" | "delete" | "head" | "kitchen" | "kitchenRemove">("");
+  // The kitchen being renamed or removed; null while adding a new one
+  const [kitchen, setKitchen] = useState<Store | null>(null);
+  const [kitchenName, setKitchenName] = useState("");
   const [headChoice, setHeadChoice] = useState<OwnBusinessChoice>("new");
   const [modalError, setModalError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -345,6 +355,10 @@ export default function HqDetailPage() {
       if (opts) setAttachIds(opts.businesses.filter(b => !b.blocked_reason).map(b => b.business_id));
     }
     if (which === "detach" && store) setDetaching(store);
+    if (which === "kitchen" || which === "kitchenRemove") {
+      setKitchen(store || null);
+      setKitchenName(store ? store.name : "");
+    }
     if (which === "head") setHeadChoice("new");
   };
 
@@ -401,6 +415,9 @@ export default function HqDetailPage() {
 
   const title = zh ? "总部管理" : "HQ Management";
   const showTeam = canSeeAllTeams(adminProfile);
+  // Kitchens get their own card; the Stores card is the head office + stores
+  const kitchens = stores.filter(s => s.is_kitchen);
+  const storeRows = stores.filter(s => !s.is_kitchen);
 
   return (
     <MainLayout currentPage={title} onMenuToggle={() => setMobileMenuOpen(!mobileMenuOpen)}>
@@ -509,14 +526,14 @@ export default function HqDetailPage() {
                     </Actions>
                   )}
                 </CardHeader>
-                {stores.length < 2 && (
+                {storeRows.length < 2 && (
                   <Note>
                     {zh
                       ? "至少需要两家店铺，组内才能相互申请和调拨库存。"
                       : "Stores can request and transfer stock between each other once the HQ has at least two."}
                   </Note>
                 )}
-                {stores.length === 0 ? (
+                {storeRows.length === 0 ? (
                   <EmptyState><EmptyText>{zh ? "还没有店铺" : "No stores attached yet"}</EmptyText></EmptyState>
                 ) : (
                   <TableScroll>
@@ -531,7 +548,7 @@ export default function HqDetailPage() {
                         </tr>
                       </Thead>
                       <Tbody>
-                        {stores.map(s => (
+                        {storeRows.map(s => (
                           <Tr key={s.business_id}>
                             <Td>
                               {s.can_open
@@ -557,6 +574,58 @@ export default function HqDetailPage() {
                                 >
                                   {zh ? "移出" : "Detach"}
                                 </ActionButton>
+                              </Td>
+                            )}
+                          </Tr>
+                        ))}
+                      </Tbody>
+                    </Table>
+                  </TableScroll>
+                )}
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <div>
+                    <CardTitle>{zh ? "中央厨房" : "Central Kitchens"}</CardTitle>
+                    <Sub>
+                      {zh
+                        ? "中央厨房是独立的仓库：自行生产，并作为内部供应商向总部和各店铺供货。不出现在 POS。"
+                        : "A Central Kitchen is a warehouse of its own: it makes products and supplies the head office and the stores as an internal supplier. Not in the POS."}
+                    </Sub>
+                  </div>
+                  {canManage && (
+                    <Actions>
+                      <SecondaryButton onClick={() => openModal("kitchen")}>+ {zh ? "新增中央厨房" : "Add Central Kitchen"}</SecondaryButton>
+                    </Actions>
+                  )}
+                </CardHeader>
+                {kitchens.length === 0 ? (
+                  <EmptyState><EmptyText>{zh ? "还没有中央厨房" : "No Central Kitchen yet"}</EmptyText></EmptyState>
+                ) : (
+                  <TableScroll>
+                    <Table>
+                      <Thead>
+                        <tr>
+                          <Th>{zh ? "中央厨房" : "Kitchen"}</Th>
+                          <Th>{zh ? "在途调拨" : "Transfers in flight"}</Th>
+                          {canManage && <Th>{zh ? "操作" : "Actions"}</Th>}
+                        </tr>
+                      </Thead>
+                      <Tbody>
+                        {kitchens.map(k => (
+                          <Tr key={k.business_id}>
+                            <Td>
+                              <span style={{ fontWeight: 600 }}>{k.name}</span>
+                              <HeadBadge>{zh ? "中央厨房" : "Kitchen"}</HeadBadge>
+                            </Td>
+                            <Td><InFlight $count={k.transfers_in_flight}>{k.transfers_in_flight}</InFlight></Td>
+                            {canManage && (
+                              <Td>
+                                <Actions>
+                                  <ActionButton $variant="view" onClick={() => openModal("kitchen", k)}>{zh ? "改名" : "Rename"}</ActionButton>
+                                  <ActionButton $variant="delete" onClick={() => openModal("kitchenRemove", k)}>{zh ? "移除" : "Remove"}</ActionButton>
+                                </Actions>
                               </Td>
                             )}
                           </Tr>
@@ -604,7 +673,7 @@ export default function HqDetailPage() {
                       <CardTitle>{zh ? "删除总部" : "Delete HQ"}</CardTitle>
                       <Sub>
                         {stores.length
-                          ? (zh ? "请先移出所有店铺。" : "Detach every store first.")
+                          ? (zh ? "请先移出所有店铺并移除中央厨房。" : "Detach every store and remove every Central Kitchen first.")
                           : (zh ? "该总部没有店铺，可以删除。" : "This HQ has no stores and can be deleted.")}
                       </Sub>
                     </div>
@@ -722,6 +791,67 @@ export default function HqDetailPage() {
               onClick={() => detaching && run("detach", { business_id: detaching.business_id }, zh ? "店铺已移出" : "Store detached")}
             >
               {saving ? (zh ? "移出中..." : "Detaching...") : (zh ? "移出" : "Detach")}
+            </ModalButton>
+          </ModalActions>
+        </ModalContent>
+      </Modal>
+
+      {/* Add / rename a Central Kitchen */}
+      <Modal $show={modal === "kitchen"} onClick={closeModal}>
+        <ModalContent onClick={e => e.stopPropagation()} style={{ maxWidth: 520 }}>
+          <ModalTitle>
+            {kitchen ? (zh ? "中央厨房改名" : "Rename Central Kitchen") : (zh ? "新增中央厨房" : "Add Central Kitchen")}
+          </ModalTitle>
+          {!kitchen && (
+            <ModalText>
+              {zh
+                ? "会新建一个仅仓库的地点（有自己的库存、商品和配方），总部登录可在门店选择里打开它。总部仓库保持不变。"
+                : "This makes a new warehouse-only location with its own stock, products and recipes. The HQ login can open it from the store picker. The head office warehouse stays as it is."}
+            </ModalText>
+          )}
+          <FormGroup>
+            <FormLabel>{zh ? "名称" : "Name"}</FormLabel>
+            <FormInput
+              value={kitchenName}
+              maxLength={100}
+              placeholder={kitchen ? "" : `${(hq?.name || "").replace(/\s*\bHQ$/i, "")} Central Kitchen`.trim()}
+              onChange={e => setKitchenName(e.target.value)}
+            />
+          </FormGroup>
+          {modalError && <ErrorText>{modalError}</ErrorText>}
+          <ModalActions>
+            <ModalButton onClick={closeModal} disabled={saving}>{zh ? "取消" : "Cancel"}</ModalButton>
+            <ModalButton
+              $primary
+              disabled={saving || (Boolean(kitchen) && !kitchenName.trim())}
+              onClick={() => kitchen
+                ? run("kitchen/update", { business_id: kitchen.business_id, name: kitchenName.trim() }, zh ? "已改名" : "Kitchen renamed")
+                : run("kitchen/create", { name: kitchenName.trim() }, zh ? "中央厨房已新增" : "Central Kitchen added")}
+            >
+              {saving ? (zh ? "保存中..." : "Saving...") : kitchen ? (zh ? "保存" : "Save") : (zh ? "新增" : "Add")}
+            </ModalButton>
+          </ModalActions>
+        </ModalContent>
+      </Modal>
+
+      {/* Remove a Central Kitchen */}
+      <Modal $show={modal === "kitchenRemove"} onClick={closeModal}>
+        <ModalContent onClick={e => e.stopPropagation()} style={{ maxWidth: 520 }}>
+          <ModalTitle>{zh ? "移除中央厨房" : "Remove Central Kitchen"}</ModalTitle>
+          <ModalText>
+            {zh
+              ? `移除 ${kitchen?.name}？只有在它还没有商品、库存记录、调拨、申请、采购单或生产记录时才能移除。`
+              : `Remove ${kitchen?.name}? This only works while it has no products, stock history, transfers, requests, purchase orders or production runs.`}
+          </ModalText>
+          {modalError && <ErrorText>{modalError}</ErrorText>}
+          <ModalActions>
+            <ModalButton onClick={closeModal} disabled={saving}>{zh ? "取消" : "Cancel"}</ModalButton>
+            <ModalButton
+              $danger
+              disabled={saving}
+              onClick={() => kitchen && run("kitchen/delete", { business_id: kitchen.business_id }, zh ? "中央厨房已移除" : "Central Kitchen removed")}
+            >
+              {saving ? (zh ? "移除中..." : "Removing...") : (zh ? "移除" : "Remove")}
             </ModalButton>
           </ModalActions>
         </ModalContent>
