@@ -174,6 +174,23 @@ const DetailValue = styled.div`
   word-break: break-word;
 `;
 
+// A store no kitchen supplies, once the HQ has kitchens: nothing is planned for it
+const WarnText = styled.span`
+  color: #b45309;
+  font-weight: 600;
+`;
+
+const WarnBar = styled.div`
+  margin: 0 20px 16px;
+  padding: 10px 14px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+`;
+
 const Muted = styled.span`
   color: #9ca3af;
   font-weight: 400;
@@ -430,6 +447,8 @@ export default function HqDetailPage() {
   const assignable = storeRows.filter(s => !s.warehouse_only);
   const kitchenLabel = (id?: string) => kitchens.find(k => k.business_id === id)?.name || "";
   const storesOf = (kitchenId: string) => assignable.filter(s => s.central_kitchen_id === kitchenId);
+  // Once there is a kitchen the head office plans nothing: an unassigned store has no plan
+  const unsupplied = kitchens.length > 0 ? assignable.filter(s => !kitchenLabel(s.central_kitchen_id)) : [];
 
   return (
     <MainLayout currentPage={title} onMenuToggle={() => setMobileMenuOpen(!mobileMenuOpen)}>
@@ -572,7 +591,9 @@ export default function HqDetailPage() {
                             </Td>
                             <Td>{s.status ? <StatusBadge $status={s.status}>{s.status}</StatusBadge> : <Muted>—</Muted>}</Td>
                             {kitchens.length > 0 && (
-                              <Td>{s.warehouse_only ? <Muted>—</Muted> : kitchenLabel(s.central_kitchen_id) || <Muted>{zh ? "未分配" : "Not assigned"}</Muted>}</Td>
+                              <Td>{s.warehouse_only ? <Muted>—</Muted> : kitchenLabel(s.central_kitchen_id) || (kitchens.length > 0
+                                ? <WarnText>{zh ? "未由任何中央厨房供货" : "Not supplied by any kitchen"}</WarnText>
+                                : <Muted>{zh ? "未分配" : "Not assigned"}</Muted>)}</Td>
                             )}
                             {showTeam && <Td>{s.team_name || <Muted>{zh ? "直营" : "House"}</Muted>}</Td>}
                             <Td><InFlight $count={s.transfers_in_flight}>{s.transfers_in_flight}</InFlight></Td>
@@ -616,6 +637,13 @@ export default function HqDetailPage() {
                     </Actions>
                   )}
                 </CardHeader>
+                {unsupplied.length > 0 && (
+                  <WarnBar>
+                    {zh
+                      ? `${unsupplied.length} 家店铺未由任何中央厨房供货：${unsupplied.map(s => s.name).join("、")}。总部不再安排生产，因此不会为这些店铺制定计划。请用“分配店铺”指定中央厨房。`
+                      : `${unsupplied.length} store${unsupplied.length === 1 ? " is" : "s are"} not supplied by any kitchen: ${unsupplied.map(s => s.name).join(", ")}. The head office no longer plans production, so nothing is planned for ${unsupplied.length === 1 ? "it" : "them"}. Use Assign stores to give ${unsupplied.length === 1 ? "it" : "them"} a kitchen.`}
+                  </WarnBar>
+                )}
                 {kitchens.length === 0 ? (
                   <EmptyState><EmptyText>{zh ? "还没有中央厨房" : "No Central Kitchen yet"}</EmptyText></EmptyState>
                 ) : (
