@@ -33,6 +33,8 @@ body {
 }
 
 body {
+  /* Cuts off the same way, but lets bars inside a page stick while scrolling */
+  overflow-x: clip;
   color: #0a3655;
   background: var(--background-main);
   font-family: 'Inter', 'Roboto', 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;

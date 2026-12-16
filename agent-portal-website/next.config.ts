@@ -28,11 +28,16 @@ const connectSrc = [
 // for scripts Next's own inline bootstrap; 'unsafe-eval' is only needed by the
 // dev overlay. This is not a strict CSP - it is the one the app runs under
 // today - but it still stops script from any other origin.
+//
+// Images: blog photos come from the backend, and the launch articles use
+// pictures that are files on the public website.
+const imgSrc = ["'self'", "data:", "blob:", ...new Set([...apiOrigins, "https://dbapi.vend88.com", "https://www.vendpos.com.au"])].join(" ");
+
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  `img-src ${imgSrc}`,
   "font-src 'self' data:",
   `connect-src ${connectSrc}`,
   "object-src 'none'",

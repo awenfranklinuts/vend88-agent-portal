@@ -4,6 +4,7 @@ import {
   AdminIcon,
   AgentIcon,
   AiIcon,
+  BlogIcon,
   BusinessIcon,
   CustomersIcon,
   HqIcon,
@@ -33,12 +34,13 @@ export interface LocalizedText {
   zh: string;
 }
 
-export type AdminSectionId = "sales" | "accounts" | "insights" | "ai" | "system";
+export type AdminSectionId = "sales" | "accounts" | "insights" | "website" | "ai" | "system";
 
 export const ADMIN_SECTIONS: { id: AdminSectionId; label: LocalizedText }[] = [
   { id: "sales", label: { en: "Sales", zh: "销售" } },
   { id: "accounts", label: { en: "Accounts", zh: "账户" } },
   { id: "insights", label: { en: "Insights", zh: "数据洞察" } },
+  { id: "website", label: { en: "Website", zh: "网站" } },
   { id: "ai", label: { en: "AI", zh: "人工智能" } },
   { id: "system", label: { en: "System", zh: "系统" } },
 ];
@@ -231,6 +233,22 @@ export const ADMIN_MODULES: AdminModule[] = [
     permission: "manage_businesses",
     internalOnly: true,
     editorHidden: true,
+  },
+
+  // Website
+  {
+    id: "blog",
+    section: "website",
+    label: { en: "Blog", zh: "博客" },
+    description: {
+      en: "Write and publish articles and case studies on the VendPOS website.",
+      zh: "撰写并发布 VendPOS 官网的文章和客户案例。",
+    },
+    href: "/admin/blog",
+    icon: BlogIcon,
+    permission: "manage_blog",
+    superAdminOnly: true,
+    internalOnly: true,
   },
 
   // AI
