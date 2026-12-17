@@ -35,6 +35,8 @@ Authorization: Bearer <your API key>
 
 You choose the API key. We send it on every call, so reject calls that don't carry it.
 
+If your service is hosted on OpenAI Sites, also give us the site's service token. We then add `OAI-Sites-Authorization: Bearer <site token>` to every call. We do not follow redirects.
+
 **Request body**
 
 ```json
@@ -103,7 +105,7 @@ Vend88 staff can join a website chat from the Agent Portal and answer the visito
 
 - The default timeout is **20 seconds**, which admins can set from 2 to 60 seconds in the portal.
 - Any of these makes the visitor get the fallback reply instead of an error: no answer within the timeout, a non-200 status, or a body with neither `reply` nor `images`.
-- The failure reason shows in the portal's Conversations tab, so a clear HTTP status helps us debug.
+- The failure reason shows in the portal's Conversations tab, so a clear HTTP status helps us debug. A short code such as `{ "error": "test_only" }` is shown there too.
 
 ---
 
@@ -156,6 +158,7 @@ A missing or wrong key gets `401 { "message": "Invalid integration key" }`. Use 
 |-----------------|------------------|
 | Endpoint URL (`https://...`) | Integration key `v88ai_...` (optional, only for section 2) |
 | Your API key | |
+| Site token, if hosted on OpenAI Sites | |
 
 Send keys privately, not in this document. We enter your URL and key under **AI Management → Connection & test**. We then use the test chat there, where your endpoint gets `"test": true`, before the website starts using it.
 

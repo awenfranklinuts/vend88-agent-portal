@@ -40,7 +40,7 @@ interface ChannelInfo { id: string; label: string; description: string; availabl
 interface ChannelSettings { enabled: boolean; display_name: string; greeting: string; suggestions: string[]; accent_color: string; allow_staff_request: boolean; }
 interface Settings {
   assistant: { name: string; instructions: string; knowledge: string; fallback_reply: string };
-  connection: { api_url: string; timeout_ms: number; api_key_set: boolean; api_key_hint: string; connected: boolean };
+  connection: { api_url: string; timeout_ms: number; api_key_set: boolean; api_key_hint: string; site_key_set: boolean; site_key_hint: string; connected: boolean };
   channels: Record<string, ChannelSettings>;
   integration: { key_set: boolean; key_hint: string; created_at: string | null; created_by: string | null; last_used_at: string | null };
   updated_at: string | null;
@@ -595,6 +595,7 @@ export default function AiManagementPage() {
   const [website, setWebsite] = useState<{ display_name: string; greeting: string; suggestions: string; accent_color: string; allow_staff_request: boolean } | null>(null);
   const [apiUrl, setApiUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [siteKey, setSiteKey] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("20");
 
   const allowed = !!token && isPortalUser(role) && canSeeAllTeams(adminProfile) && hasPermission(adminProfile, "manage_ai");
@@ -612,6 +613,7 @@ export default function AiManagementPage() {
     setWebsite({ display_name: w.display_name || "", greeting: w.greeting, suggestions: w.suggestions.join("\n"), accent_color: w.accent_color, allow_staff_request: !!w.allow_staff_request });
     setApiUrl(s.connection.api_url);
     setApiKey("");
+    setSiteKey("");
     setTimeoutSec(String(Math.round(s.connection.timeout_ms / 1000)));
   }, []);
 
@@ -957,10 +959,27 @@ export default function AiManagementPage() {
                     <Hint>{L("After this the visitor gets the fallback reply.", "超时后访客将收到备用回复。")}</Hint>
                   </FormGroup>
                 </TwoCol>
+                <FormGroup>
+                  <FormLabel htmlFor="ai-site-key">{L("Site key", "站点密钥")}</FormLabel>
+                  <FormInput
+                    id="ai-site-key"
+                    type="password"
+                    autoComplete="off"
+                    placeholder={settings.connection.site_key_set ? L(`Saved (${settings.connection.site_key_hint}) - type to replace`, `已保存（${settings.connection.site_key_hint}）- 输入以替换`) : L("Optional", "可选")}
+                    value={siteKey}
+                    onChange={(e) => setSiteKey(e.target.value)}
+                  />
+                  <Hint>{L("Only for a chatbot hosted on OpenAI Sites (address ending in chatgpt.site). Sent as OAI-Sites-Authorization: Bearer <key>.", "仅用于托管在 OpenAI Sites 的聊天机器人（地址以 chatgpt.site 结尾）。以 OAI-Sites-Authorization: Bearer <key> 发送。")}</Hint>
+                </FormGroup>
                 <Actions>
+                  {settings.connection.site_key_set && (
+                    <SecondaryButton type="button" disabled={saving} onClick={() => save({ connection: { clear_site_key: true } }, L("Site key removed", "站点密钥已移除"))}>
+                      {L("Remove site key", "移除站点密钥")}
+                    </SecondaryButton>
+                  )}
                   {settings.connection.api_key_set && (
                     <SecondaryButton type="button" disabled={saving} onClick={() => save({ connection: { clear_api_key: true } }, L("API key removed", "API 密钥已移除"))}>
-                      {L("Remove key", "移除密钥")}
+                      {L("Remove API key", "移除 API 密钥")}
                     </SecondaryButton>
                   )}
                   <PrimaryButton
@@ -972,6 +991,7 @@ export default function AiManagementPage() {
                           api_url: apiUrl.trim(),
                           timeout_ms: Math.round(Number(timeoutSec) * 1000),
                           ...(apiKey.trim() && { api_key: apiKey.trim() }),
+                          ...(siteKey.trim() && { site_key: siteKey.trim() }),
                         },
                       })
                     }
@@ -983,6 +1003,7 @@ export default function AiManagementPage() {
                   <summary>{L("What the chatbot API needs to accept (for the developer building it)", "聊天机器人 API 需支持的格式（供开发者参考）")}</summary>
                   <Code>{`POST <API URL>
 Authorization: Bearer <API key>        (only when a key is set)
+OAI-Sites-Authorization: Bearer <site key>   (only when a site key is set)
 Content-Type: application/json
 
 {
