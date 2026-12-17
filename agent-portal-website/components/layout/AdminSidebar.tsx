@@ -9,7 +9,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { dict } from "@/i18n/translations";
 import { formatRole } from "@/lib/roleFormatter";
 import { ADMIN_MODULES, ADMIN_SECTIONS, canAccessModule, type AdminModule } from "@/config/adminModules";
-import { useWaitingChats } from "@/lib/waitingChats";
+import { useWaitingChats, useWaitingTickets } from "@/lib/waitingChats";
 import { HomeIcon } from "@/components/icons/AdminModuleIcons";
 
 const Sidebar = styled.aside<{ $mobileOpen: boolean }>`
@@ -279,8 +279,12 @@ export default function AdminSidebar({ mobileOpen, onClose }: AdminSidebarProps)
   const { token, userEmail, adminProfile, fetchAdminProfile } = useAuth();
   const { lang } = useLanguage();
 
-  const aiModule = ADMIN_MODULES.find(m => m.id === "ai");
-  const waitingChats = useWaitingChats(adminProfile && aiModule && canAccessModule(adminProfile, aiModule) ? token : null);
+  const tokenFor = (id: string) => {
+    const module = ADMIN_MODULES.find(m => m.id === id);
+    return adminProfile && module && canAccessModule(adminProfile, module) ? token : null;
+  };
+  const waitingChats = useWaitingChats(tokenFor("ai"));
+  const waitingTickets = useWaitingTickets(tokenFor("tickets"));
 
   const isInModule = (module: AdminModule) => pathname === module.href || pathname.startsWith(`${module.href}/`);
 
@@ -333,10 +337,12 @@ export default function AdminSidebar({ mobileOpen, onClose }: AdminSidebarProps)
     const Icon = module.icon;
 
     if (!module.children) {
-      const waiting = module.id === "ai" ? waitingChats : 0;
-      const waitingText = lang === "zh" ? `${waiting} 位访客等待人工` : `${waiting} ${waiting === 1 ? "visitor" : "visitors"} waiting for a person`;
+      const waiting = module.id === "ai" ? waitingChats : module.id === "tickets" ? waitingTickets : 0;
+      const waitingText = module.id === "tickets"
+        ? (lang === "zh" ? `${waiting} 张新工单` : `${waiting} new ${waiting === 1 ? "ticket" : "tickets"}`)
+        : (lang === "zh" ? `${waiting} 位访客等待人工` : `${waiting} ${waiting === 1 ? "visitor" : "visitors"} waiting for a person`);
       return (
-        <NavItem key={module.id} href={waiting > 0 ? `${module.href}?tab=conversations` : module.href} $active={isInModule(module)} onClick={onClose} prefetch={true}>
+        <NavItem key={module.id} href={module.id === "ai" && waiting > 0 ? `${module.href}?tab=conversations` : module.href} $active={isInModule(module)} onClick={onClose} prefetch={true}>
           <NavIcon><Icon /></NavIcon>
           {module.label[lang]}
           {waiting > 0 && <CountBadge role="status" aria-label={waitingText} title={waitingText}>{waiting > 99 ? "99+" : waiting}</CountBadge>}

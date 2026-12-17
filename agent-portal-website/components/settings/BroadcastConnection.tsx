@@ -8,11 +8,12 @@ import { useToast } from "@/context/ToastContext";
 import { PrimaryButton, SecondaryButton, FormGroup, FormInput, FormLabel } from "@/components/ui/AdminPageLayout";
 
 /**
- * Address and keys of the service that sends promotions (Promotion Broadcast).
+ * Address and keys of the service that holds customers' WeChat and WhatsApp
+ * groups: it sends promotions (Promotion Broadcast) and keeps Support Tickets.
  * Keys are stored on the server and never come back. Backend: routes/broadcast.js.
  */
 
-interface Connection { base_url: string; site_key_hint: string; broadcast_key_hint: string; connected: boolean; }
+interface Connection { base_url: string; site_key_hint: string; broadcast_key_hint: string; ticket_key_hint: string; connected: boolean; }
 
 const Card = styled.section`
   background: white;
@@ -77,6 +78,7 @@ export default function BroadcastConnection({ token }: { token: string }) {
   const [url, setUrl] = useState("");
   const [siteKey, setSiteKey] = useState("");
   const [broadcastKey, setBroadcastKey] = useState("");
+  const [ticketKey, setTicketKey] = useState("");
   const [busy, setBusy] = useState<"save" | "test" | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -85,6 +87,7 @@ export default function BroadcastConnection({ token }: { token: string }) {
     setUrl(c.base_url);
     setSiteKey("");
     setBroadcastKey("");
+    setTicketKey("");
   };
 
   const load = useCallback(async () => {
@@ -108,6 +111,7 @@ export default function BroadcastConnection({ token }: { token: string }) {
         base_url: url.trim(),
         ...(siteKey.trim() && { site_key: siteKey }),
         ...(broadcastKey.trim() && { broadcast_key: broadcastKey }),
+        ...(ticketKey.trim() && { ticket_key: ticketKey }),
       });
       apply(res.data.data);
       showToast(L("Saved", "已保存"), "success");
@@ -123,11 +127,17 @@ export default function BroadcastConnection({ token }: { token: string }) {
     setResult(null);
     try {
       const res = await axios.post("/api/broadcast/settings/test", { token });
+      const { sending_enabled, tickets } = res.data;
+      const promotions = sending_enabled
+        ? L("Promotions: connected, sending is open.", "群发：连接成功，已开放正式发送。")
+        : L("Promotions: connected, but their side only allows checks for now.", "群发：连接成功，但对方目前仅开放预检。");
       setResult({
-        ok: true,
-        text: res.data.sending_enabled
-          ? L("Connected. Sending is open on their side.", "连接成功。对方已开放正式发送。")
-          : L("Connected. Their side only allows checks for now, not sending.", "连接成功。对方目前仅开放预检，尚未开放发送。"),
+        ok: !tickets,
+        text: `${promotions} ${tickets === null
+          ? L("Support tickets: no key yet.", "客服工单：尚未设置密钥。")
+          : tickets
+            ? `${L("Support tickets:", "客服工单：")} ${tickets}`
+            : L("Support tickets: connected.", "客服工单：连接成功。")}`,
       });
     } catch (err: any) {
       setResult({ ok: false, text: err?.response?.data?.message || L("The test didn't go through. Please try again.", "测试未完成，请重试。") });
@@ -136,16 +146,16 @@ export default function BroadcastConnection({ token }: { token: string }) {
     }
   };
 
-  const dirty = !!saved && (url.trim() !== saved.base_url || !!siteKey.trim() || !!broadcastKey.trim());
+  const dirty = !!saved && (url.trim() !== saved.base_url || !!siteKey.trim() || !!broadcastKey.trim() || !!ticketKey.trim());
   const placeholder = (hint: string | undefined) => (hint ? L(`Saved (${hint}) - type to replace`, `已保存（${hint}）- 输入以替换`) : L("Not set", "未设置"));
 
   return (
     <Card>
-      <Title>{L("Promotion broadcast connection", "促销群发连接")}</Title>
+      <Title>{L("WeChat and WhatsApp connection", "微信与 WhatsApp 连接")}</Title>
       <Text>
         {L(
-          "The service that sends promotions to stores' WeChat and WhatsApp groups. Its developer gives you both keys. They are stored on the server and never shown again.",
-          "向店铺微信群和 WhatsApp 群发送促销信息的服务。两个密钥由其开发者提供，保存在服务器，之后不再显示。"
+          "The service behind Promotion Broadcast and Support Tickets. Its developer gives you the keys. They are stored on the server and never shown again.",
+          "促销群发和客服工单所使用的服务。密钥由其开发者提供，保存在服务器，之后不再显示。"
         )}
       </Text>
 
@@ -168,6 +178,10 @@ export default function BroadcastConnection({ token }: { token: string }) {
             <FormGroup>
               <FormLabel htmlFor="bc-key">{L("Broadcast key", "群发密钥（Broadcast Key）")}</FormLabel>
               <FormInput id="bc-key" type="password" autoComplete="off" placeholder={placeholder(saved.broadcast_key_hint)} value={broadcastKey} onChange={(e) => setBroadcastKey(e.target.value)} />
+            </FormGroup>
+            <FormGroup>
+              <FormLabel htmlFor="bc-ticket">{L("Ticket key", "工单密钥（Ticket Key）")}</FormLabel>
+              <FormInput id="bc-ticket" type="password" autoComplete="off" placeholder={placeholder(saved.ticket_key_hint)} value={ticketKey} onChange={(e) => setTicketKey(e.target.value)} />
             </FormGroup>
           </TwoCol>
           {result && <Result role="status" $ok={result.ok}>{result.text}</Result>}

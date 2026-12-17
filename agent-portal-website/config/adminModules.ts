@@ -16,6 +16,7 @@ import {
   ReportsIcon,
   SettingsIcon,
   TemplateIcon,
+  TicketIcon,
 } from "@/components/icons/AdminModuleIcons";
 
 /**
@@ -122,6 +123,21 @@ export const ADMIN_MODULES: AdminModule[] = [
     // (the API enforces both).
     permission: "manage_broadcast",
     internalOnly: true,
+  },
+  {
+    id: "tickets",
+    section: "sales",
+    label: { en: "Support Tickets", zh: "客服工单" },
+    description: {
+      en: "Help customers who asked for a person in their WeChat or WhatsApp group.",
+      zh: "处理客户在微信群或 WhatsApp 群中提出的人工服务请求。",
+    },
+    href: "/admin/tickets",
+    icon: TicketIcon,
+    // The same people who answer website chats, so it rides on their permission
+    permission: "manage_ai",
+    internalOnly: true,
+    editorHidden: true,
   },
 
   // Accounts

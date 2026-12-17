@@ -12,7 +12,7 @@ import MainLayout from "@/components/layout/MainLayout";
 import AdminSidebar from "@/components/layout/AdminSidebar";
 import {
   Container, MainContent, ContentHeader, PageTitle, PageDescription, LoadingText,
-  PrimaryButton, SecondaryButton, SearchInput, FormTextarea, FormLabel,
+  PrimaryButton, SecondaryButton, SearchInput, FormInput, FormTextarea, FormLabel,
   Modal, ModalContent, ModalTitle, ModalActions, ModalButton,
 } from "@/components/ui/AdminPageLayout";
 
@@ -28,9 +28,11 @@ type State = "not_linked" | "consent_unverified" | "offline" | "ready" | "unknow
 interface Store { account_id: string; business_name: string; status: string; broadcast_allowed: boolean; }
 interface Target { account_id: string; channel: Channel; }
 type SendState = "pending" | "sending" | "sent" | "failed" | "expired" | "cancelled" | "unconfirmed";
+interface Details { title: string; terms: string; starts_at: number; ends_at: number; }
 interface Sent {
   id: string; message: string; reason: string; sent_by: string; created_at: string; can_retry: boolean;
   status: "unknown" | "queued" | "done" | "refused";
+  details: Details | null;
   targets: (Target & { business_name: string; state: SendState })[];
 }
 interface Check { request_id: string; binding_revision: number | null; ready: boolean; sending_enabled: boolean; targets: (Target & { state: State })[]; }
@@ -172,6 +174,36 @@ const Actions = styled.div`
   margin-top: 1rem;
 `;
 
+const DetailsToggle = styled.label`
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: #0a3655;
+  cursor: pointer;
+
+  input {
+    margin-top: 0.25rem;
+  }
+`;
+
+const DetailsFields = styled.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875rem 1rem;
+  margin: 0.875rem 0 0.5rem;
+
+  > .wide {
+    grid-column: 1 / -1;
+  }
+
+  @media (max-width: 968px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+`;
+
 const Results = styled.ul`
   list-style: none;
   margin: 1.5rem 0 0;
@@ -257,6 +289,8 @@ const SendText = styled.span<{ $tone: "good" | "wait" | "bad" }>`
 const auto = { width: "auto" };
 const REFRESH_MS = 6000;
 const fmt = (iso: string) => new Date(iso).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" });
+const fmtDay = (ms: number) => new Date(ms).toLocaleDateString("en-AU", { dateStyle: "medium" });
+const EMPTY_DETAILS = { title: "", terms: "", from: "", to: "" };
 const keyOf = (t: Target) => `${t.channel}:${t.account_id}`;
 
 export default function BroadcastPage() {
@@ -275,6 +309,8 @@ export default function BroadcastPage() {
   const [search, setSearch] = useState("");
   const [agreedOnly, setAgreedOnly] = useState(true);
   const [message, setMessage] = useState("");
+  const [withDetails, setWithDetails] = useState(false);
+  const [facts, setFacts] = useState(EMPTY_DETAILS);
   const [targets, setTargets] = useState<Target[]>([]);
   const [check, setCheck] = useState<Check | null>(null);
   const [checkError, setCheckError] = useState("");
@@ -347,11 +383,25 @@ export default function BroadcastPage() {
     setTargets((cur) => (cur.some((x) => keyOf(x) === keyOf(t)) ? cur.filter((x) => keyOf(x) !== keyOf(t)) : [...cur, t]));
   };
 
+  // Whole days: from the start of the first to the end of the last
+  const details: Details | undefined = withDetails ? {
+    title: facts.title.trim(),
+    terms: facts.terms.trim(),
+    starts_at: new Date(`${facts.from}T00:00:00`).getTime(),
+    ends_at: new Date(`${facts.to}T23:59:59`).getTime(),
+  } : undefined;
+  const detailsProblem = !details ? ""
+    : !details.title || !details.terms || !facts.from || !facts.to ? L("Fill in all the promotion details, or untick them.", "请填写全部活动详情，或取消勾选。")
+      : !(details.ends_at > details.starts_at) ? L("The last day must be on or after the first day.", "结束日期不能早于开始日期。")
+        : details.ends_at <= Date.now() ? L("This promotion has already ended.", "该活动已结束。")
+          : "";
+  const setFact = (name: keyof typeof EMPTY_DETAILS, value: string) => { resetCheck(); setFacts((f) => ({ ...f, [name]: value })); };
+
   const run = async () => {
     setBusy(true);
     resetCheck();
     try {
-      const res = await axios.post("/api/broadcast/preview", { token, message, targets });
+      const res = await axios.post("/api/broadcast/preview", { token, message, targets, details });
       setCheck(res.data.data);
     } catch (err: any) {
       setCheckError(err?.response?.data?.message || L("The check didn't go through. Please try again.", "检查未完成，请重试。"));
@@ -366,7 +416,7 @@ export default function BroadcastPage() {
     setCheckError("");
     try {
       const res = await axios.post("/api/broadcast/send", {
-        token, message, targets, request_id: check.request_id, binding_revision: check.binding_revision,
+        token, message, targets, details, request_id: check.request_id, binding_revision: check.binding_revision,
       });
       const result: Sent = res.data.data;
       if (result.status === "refused") {
@@ -375,6 +425,8 @@ export default function BroadcastPage() {
       } else {
         setCheck(null);
         setMessage("");
+        setWithDetails(false);
+        setFacts(EMPTY_DETAILS);
         setTargets([]);
         showToast(
           result.status === "unknown"
@@ -511,13 +563,41 @@ export default function BroadcastPage() {
                 <FormLabel htmlFor="bc-message">{L("Plain text, sent the same to every group", "纯文本，所有群组内容相同")}</FormLabel>
                 <FormTextarea id="bc-message" rows={8} value={message} disabled={busy} onChange={(e) => { resetCheck(); setMessage(e.target.value); }} />
                 <Counter $over={over}>{text.length} / {limits.message}</Counter>
+                <DetailsToggle>
+                  <input type="checkbox" checked={withDetails} disabled={busy} onChange={(e) => { resetCheck(); setWithDetails(e.target.checked); }} />
+                  <span>
+                    {L("Give the group's robot the promotion details", "向群机器人提供活动详情")}
+                    <Note>{L("So it can answer questions like \"When does this end?\". Customers don't see these as part of the message.", "便于机器人回答「活动什么时候结束？」等问题，不会附加在发送的信息中。")}</Note>
+                  </span>
+                </DetailsToggle>
+                {withDetails && (
+                  <DetailsFields>
+                    <div className="wide">
+                      <FormLabel htmlFor="bc-title">{L("Promotion name", "活动名称")}</FormLabel>
+                      <FormInput id="bc-title" maxLength={120} value={facts.title} disabled={busy} onChange={(e) => setFact("title", e.target.value)} />
+                    </div>
+                    <div>
+                      <FormLabel htmlFor="bc-from">{L("First day", "开始日期")}</FormLabel>
+                      <FormInput id="bc-from" type="date" value={facts.from} disabled={busy} onChange={(e) => setFact("from", e.target.value)} />
+                    </div>
+                    <div>
+                      <FormLabel htmlFor="bc-to">{L("Last day", "结束日期")}</FormLabel>
+                      <FormInput id="bc-to" type="date" min={facts.from} value={facts.to} disabled={busy} onChange={(e) => setFact("to", e.target.value)} />
+                    </div>
+                    <div className="wide">
+                      <FormLabel htmlFor="bc-terms">{L("Conditions", "活动条件")}</FormLabel>
+                      <FormTextarea id="bc-terms" rows={3} maxLength={800} value={facts.terms} disabled={busy} onChange={(e) => setFact("terms", e.target.value)} placeholder={L("For example: first order only, one per store", "例如：仅限首次订购，每店一次")} />
+                    </div>
+                    {detailsProblem && <Note className="wide">{detailsProblem}</Note>}
+                  </DetailsFields>
+                )}
                 <Actions>
                   {check?.ready ? (
                     <PrimaryButton type="button" onClick={() => setConfirming(true)} disabled={busy} style={auto}>
                       {L("Send...", "发送...")}
                     </PrimaryButton>
                   ) : (
-                    <PrimaryButton type="button" onClick={run} disabled={busy || !connected || !text || over || !targets.length} style={auto}>
+                    <PrimaryButton type="button" onClick={run} disabled={busy || !connected || !text || over || !targets.length || !!detailsProblem} style={auto}>
                       {busy ? L("Checking...", "检查中...") : L("Check groups", "检查群组")}
                     </PrimaryButton>
                   )}
@@ -562,6 +642,7 @@ export default function BroadcastPage() {
                     <SentRow key={m.id}>
                       <Note>{fmt(m.created_at)} · {m.sent_by}</Note>
                       <p>{m.message}</p>
+                      {m.details && <Note>{m.details.title} · {fmtDay(m.details.starts_at)} – {fmtDay(m.details.ends_at)} · {m.details.terms}</Note>}
                       {m.status === "refused" ? (
                         <GroupResult>
                           <SendText $tone="bad">{L("Not sent", "未发送")}</SendText> {m.reason}
@@ -604,6 +685,7 @@ export default function BroadcastPage() {
               <ModalContent role="dialog" aria-modal="true" aria-label={L("Send this promotion?", "发送此促销信息？")} style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
                 <ModalTitle>{L("Send this promotion?", "发送此促销信息？")}</ModalTitle>
                 <Quote>{text}</Quote>
+                {details && <Note style={{ marginBottom: "1.25rem" }}>{L("The robot will also know:", "机器人还会知道：")} {details.title} · {fmtDay(details.starts_at)} – {fmtDay(details.ends_at)} · {details.terms}</Note>}
                 <FormLabel as="div">{L(`Goes to ${check.targets.length} ${check.targets.length === 1 ? "group" : "groups"}`, `将发送到 ${check.targets.length} 个群`)}</FormLabel>
                 <GroupList>
                   {check.targets.map((t) => <li key={keyOf(t)}>{nameOf.get(t.account_id) || t.account_id} · {channelName(t.channel)}</li>)}
