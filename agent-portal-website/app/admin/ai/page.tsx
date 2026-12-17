@@ -7,6 +7,7 @@ import axios from "axios";
 import { useAuth, isPortalUser, hasPermission, canSeeAllTeams } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useToast } from "@/context/ToastContext";
+import { setWaitingChats } from "@/lib/waitingChats";
 import MainLayout from "@/components/layout/MainLayout";
 import AdminSidebar from "@/components/layout/AdminSidebar";
 import {
@@ -27,7 +28,8 @@ import {
  *   ("broadcast to") every module.
  * - Connection: the external chatbot API. Until it is set, chats are answered
  *   with the fallback reply. Includes a test chat.
- * - Conversations: what website visitors asked.
+ * - Conversations: what website visitors asked. Staff can join a chat here and
+ *   answer the visitor themselves; the AI stays quiet until they leave.
  *
  * Backend: /portal/ai/* (routes/ai.js), proxied by app/api/ai/[...path].
  */
@@ -35,7 +37,7 @@ import {
 type Tab = "modules" | "assistant" | "connection" | "conversations";
 
 interface ChannelInfo { id: string; label: string; description: string; available: boolean; }
-interface ChannelSettings { enabled: boolean; display_name: string; greeting: string; suggestions: string[]; accent_color: string; }
+interface ChannelSettings { enabled: boolean; display_name: string; greeting: string; suggestions: string[]; accent_color: string; allow_staff_request: boolean; }
 interface Settings {
   assistant: { name: string; instructions: string; knowledge: string; fallback_reply: string };
   connection: { api_url: string; timeout_ms: number; api_key_set: boolean; api_key_hint: string; connected: boolean };
@@ -47,9 +49,16 @@ interface Settings {
 interface ConversationRow {
   id: string; channel: string; page: string; started_at: string; updated_at: string;
   message_count: number; fallback_count: number; first_message: string;
+  status: ChatStatus; staff_name: string; visitor_online: boolean;
+}
+type ChatStatus = "ai" | "waiting" | "missed" | "staff";
+interface OpenConversation {
+  id: string; channel: string; page: string; started_at: string;
+  status: ChatStatus; staff_name: string; mine: boolean; visitor_online: boolean;
+  messages: ChatMessage[];
 }
 interface ChatImage { url: string; alt?: string; }
-interface ChatMessage { role: "user" | "assistant"; content: string; at?: string; fallback?: boolean; error?: string | null; images?: ChatImage[]; }
+interface ChatMessage { role: "user" | "assistant" | "staff" | "event"; name?: string; event?: "joined" | "left" | "requested" | null; content: string; at?: string; fallback?: boolean; error?: string | null; images?: ChatImage[]; }
 
 /* ─── Styles ─── */
 
@@ -470,6 +479,51 @@ const WideModal = styled(ModalContent)`
   width: 100%;
 `;
 
+const CheckLabel = styled.label`
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #0a3655;
+  cursor: pointer;
+`;
+
+const ChatMeta = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+  color: #5c6b7a;
+`;
+
+// One message as staff see it: visitor on the left, our side (AI or staff) on the right
+const Turn = styled.div<{ $ours: boolean }>`
+  display: flex;
+  flex-direction: column;
+  align-items: ${p => p.$ours ? "flex-end" : "flex-start"};
+  gap: 4px;
+
+  ${Bubble} {
+    align-self: auto;
+  }
+`;
+
+const Who = styled.span`
+  font-size: 0.75rem;
+  color: #5c6b7a;
+`;
+
+const EventLine = styled.div`
+  align-self: center;
+  text-align: center;
+  font-size: 0.75rem;
+  color: #5c6b7a;
+  padding: 0.25rem 0;
+`;
+
 const ImageRow = styled.div`
   align-self: flex-start;
   display: flex;
@@ -534,11 +588,11 @@ export default function AiManagementPage() {
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [channels, setChannels] = useState<ChannelInfo[]>([]);
-  const [stats, setStats] = useState({ conversations: 0, conversations_7d: 0 });
+  const [stats, setStats] = useState({ conversations: 0, conversations_7d: 0, waiting: 0 });
 
   // Editable copies, so typing does not touch what is saved until Save
   const [assistant, setAssistant] = useState<Settings["assistant"] | null>(null);
-  const [website, setWebsite] = useState<{ display_name: string; greeting: string; suggestions: string; accent_color: string } | null>(null);
+  const [website, setWebsite] = useState<{ display_name: string; greeting: string; suggestions: string; accent_color: string; allow_staff_request: boolean } | null>(null);
   const [apiUrl, setApiUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("20");
@@ -555,7 +609,7 @@ export default function AiManagementPage() {
     setSettings(s);
     setAssistant({ ...s.assistant });
     const w = s.channels.website;
-    setWebsite({ display_name: w.display_name || "", greeting: w.greeting, suggestions: w.suggestions.join("\n"), accent_color: w.accent_color });
+    setWebsite({ display_name: w.display_name || "", greeting: w.greeting, suggestions: w.suggestions.join("\n"), accent_color: w.accent_color, allow_staff_request: !!w.allow_staff_request });
     setApiUrl(s.connection.api_url);
     setApiKey("");
     setTimeoutSec(String(Math.round(s.connection.timeout_ms / 1000)));
@@ -568,7 +622,7 @@ export default function AiManagementPage() {
       const res = await axios.post("/api/ai/settings", { token });
       applySettings(res.data.data);
       setChannels(res.data.channels || []);
-      setStats(res.data.stats || { conversations: 0, conversations_7d: 0 });
+      setStats({ conversations: 0, conversations_7d: 0, waiting: 0, ...res.data.stats });
     } catch (err: any) {
       showToast(errMsg(err, L("Failed to load AI settings", "加载 AI 设置失败")), "error");
     } finally {
@@ -576,6 +630,16 @@ export default function AiManagementPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, applySettings, showToast]);
+
+  const setWaiting = useCallback((waiting: number) => {
+    setStats((s) => (s.waiting === waiting ? s : { ...s, waiting }));
+    setWaitingChats(waiting);
+  }, []);
+
+  // The sidebar badge links straight to the chats that are waiting
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "conversations") setTab("conversations");
+  }, []);
 
   useEffect(() => {
     if (allowed) load();
@@ -647,7 +711,7 @@ export default function AiManagementPage() {
               ["modules", L("Modules", "模块")],
               ["assistant", L("Assistant", "助手")],
               ["connection", L("Connection & test", "连接与测试")],
-              ["conversations", L("Conversations", "对话记录")],
+              ["conversations", L("Conversations", "对话记录") + (stats.waiting ? ` (${L(`${stats.waiting} waiting`, `${stats.waiting} 个等待中`)})` : "")],
             ] as [Tab, string][]).map(([id, label]) => (
               <TabButton key={id} role="tab" aria-selected={tab === id} $active={tab === id} onClick={() => setTab(id)}>
                 {label}
@@ -750,6 +814,17 @@ export default function AiManagementPage() {
                               </ColorRow>
                               <Hint>{L("Website orange is #ff5a1f.", "官网橙色为 #ff5a1f。")}</Hint>
                             </FormGroup>
+                            <FormGroup>
+                              <CheckLabel>
+                                <input
+                                  type="checkbox"
+                                  checked={website.allow_staff_request}
+                                  onChange={(e) => setWebsite({ ...website, allow_staff_request: e.target.checked })}
+                                />
+                                {L('Show "Talk to a person"', "显示“转人工”")}
+                              </CheckLabel>
+                              <Hint>{L("Visitors who press it show as Waiting under Conversations. Turn it on only when someone is watching for them. You can join any chat either way.", "点击后，访客会在“对话记录”中显示为等待中。请在有人值守时开启。无论是否开启，您都可以加入任何对话。")}</Hint>
+                            </FormGroup>
                             <Actions>
                               <PrimaryButton
                                 type="button"
@@ -762,6 +837,7 @@ export default function AiManagementPage() {
                                         greeting: website.greeting,
                                         suggestions: website.suggestions.split("\n").map((s) => s.trim()).filter(Boolean),
                                         accent_color: website.accent_color.trim(),
+                                        allow_staff_request: website.allow_staff_request,
                                       },
                                     },
                                   })
@@ -937,7 +1013,7 @@ Full guide: vend88-agent-portal/docs/AI_CHATBOT_INTEGRATION.md`}</Code>
             </>
           )}
 
-          {tab === "conversations" && <Conversations token={token!} channels={channels} zh={zh} />}
+          {tab === "conversations" && <Conversations token={token!} channels={channels} zh={zh} onWaiting={setWaiting} />}
         </MainContent>
       </Container>
     </MainLayout>
@@ -1175,17 +1251,24 @@ function TestChat({ token, connected, zh }: { token: string; connected: boolean;
 
 /* ─── Conversations ─── */
 
-function Conversations({ token, channels, zh }: { token: string; channels: ChannelInfo[]; zh: boolean }) {
+const LIST_REFRESH_MS = 8000;
+const CHAT_REFRESH_MS = 3000;
+
+function Conversations({ token, channels, zh, onWaiting }: { token: string; channels: ChannelInfo[]; zh: boolean; onWaiting: (n: number) => void }) {
   const L = (en: string, zhText: string) => (zh ? zhText : en);
   const { showToast } = useToast();
   const [rows, setRows] = useState<ConversationRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [channel, setChannel] = useState("");
+  const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
-  const [open, setOpen] = useState<{ id: string; channel: string; page: string; started_at: string; messages: ChatMessage[] } | null>(null);
+  const [open, setOpen] = useState<OpenConversation | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
   const limit = 25;
 
   // Search runs a moment after typing stops
@@ -1194,27 +1277,77 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
     return () => clearTimeout(t);
   }, [search]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Only the latest request may fill the list: a slow refresh must not undo a filter
+  const listRequest = useRef(0);
+  const load = useCallback(async (quiet = false) => {
+    const n = ++listRequest.current;
+    if (!quiet) setLoading(true);
     try {
-      const res = await axios.post("/api/ai/conversations", { token, channel: channel || undefined, search: query || undefined, page, limit });
+      const res = await axios.post("/api/ai/conversations", { token, channel: channel || undefined, status: status || undefined, search: query || undefined, page, limit });
+      if (n !== listRequest.current) return;
       setRows(res.data.data || []);
       setTotal(res.data.total || 0);
+      onWaiting(res.data.waiting || 0);
     } catch (err: any) {
-      showToast(errMsg(err, zh ? "加载对话失败" : "Failed to load conversations"), "error");
+      if (!quiet) showToast(errMsg(err, zh ? "加载对话失败" : "Failed to load conversations"), "error");
     } finally {
-      setLoading(false);
+      if (n === listRequest.current) setLoading(false);
     }
-  }, [token, channel, query, page, zh, showToast]);
+  }, [token, channel, status, query, page, zh, showToast, onWaiting]);
 
-  useEffect(() => { load(); }, [load]);
+  // Keeps refreshing so new chats and requests show up. It also tells the
+  // backend this staff member is still here: the chats they joined go back to
+  // the AI about 3 minutes after this stops.
+  useEffect(() => {
+    load();
+    const t = setInterval(() => load(true), LIST_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [load]);
+
+  // Responses can arrive out of order; a chat only ever grows, so shorter = older
+  const showChat = useCallback((next: OpenConversation) => {
+    setOpen((cur) => (cur && cur.id === next.id && next.messages.length >= cur.messages.length ? next : cur));
+  }, []);
+
+  const openId = open?.id;
+  useEffect(() => {
+    if (!openId) return;
+    const t = setInterval(async () => {
+      try {
+        const res = await axios.post("/api/ai/conversations/get", { token, id: openId });
+        showChat(res.data.data);
+      } catch { /* try again next time */ }
+    }, CHAT_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [token, openId, showChat]);
+
+  const messageCount = open?.messages.length;
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+  }, [openId, messageCount]);
 
   const openRow = async (id: string) => {
     try {
       const res = await axios.post("/api/ai/conversations/get", { token, id });
+      setDraft("");
       setOpen(res.data.data);
     } catch (err: any) {
       showToast(errMsg(err, zh ? "加载对话失败" : "Failed to load the conversation"), "error");
+    }
+  };
+
+  const act = async (action: "join" | "leave" | "reply", extra: Record<string, unknown> = {}) => {
+    if (!open || busy) return;
+    setBusy(true);
+    try {
+      const res = await axios.post(`/api/ai/conversations/${action}`, { token, id: open.id, ...extra });
+      showChat(res.data.data);
+      if (action === "reply") setDraft("");
+      else load(true);
+    } catch (err: any) {
+      showToast(errMsg(err, zh ? "操作失败，请重试" : "That didn't work. Please try again."), "error");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1231,6 +1364,12 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
   };
 
   const channelLabel = useMemo(() => Object.fromEntries(channels.map((c) => [c.id, c.label])), [channels]);
+  const statusBadge = (r: { status: ChatStatus; staff_name: string }) => ({
+    staff: <Badge $tone="live">{r.staff_name}</Badge>,
+    waiting: <Badge $tone="warn">{L("Waiting", "等待中")}</Badge>,
+    missed: <Badge $tone="off">{L("Missed request", "未接请求")}</Badge>,
+    ai: <span>AI</span>,
+  })[r.status];
   const pages = Math.max(1, Math.ceil(total / limit));
 
   return (
@@ -1241,6 +1380,11 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
           <option value="">{L("All modules", "所有模块")}</option>
           {channels.filter((c) => c.available).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </FilterSelect>
+        <FilterSelect value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label={L("Status", "状态")}>
+          <option value="">{L("Any status", "所有状态")}</option>
+          <option value="waiting">{L("Waiting for staff", "等待人工")}</option>
+          <option value="staff">{L("With staff", "人工服务中")}</option>
+        </FilterSelect>
       </FilterBar>
 
       <TableContainer>
@@ -1248,7 +1392,7 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
           <LoadingText>Loading...</LoadingText>
         ) : rows.length === 0 ? (
           <EmptyState>
-            <EmptyText>{query ? L("No conversations match", "没有匹配的对话") : L("No conversations yet", "暂无对话")}</EmptyText>
+            <EmptyText>{query || status ? L("No conversations match", "没有匹配的对话") : L("No conversations yet", "暂无对话")}</EmptyText>
             <EmptySubtext>{L("Website chats show up here once the website chat is switched on and visitors use it.", "官网聊天开启并有访客使用后，对话会显示在这里。")}</EmptySubtext>
           </EmptyState>
         ) : (
@@ -1258,6 +1402,7 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
                 <Thead>
                   <tr>
                     <Th>{L("Last message", "最后消息")}</Th>
+                    <Th>{L("Answered by", "回复方")}</Th>
                     <Th>{L("Module", "模块")}</Th>
                     <Th>{L("Page", "页面")}</Th>
                     <Th>{L("First question", "首个问题")}</Th>
@@ -1269,6 +1414,7 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
                   {rows.map((r) => (
                     <ClickRow key={r.id} onClick={() => openRow(r.id)}>
                       <Td>{fmt(r.updated_at)}</Td>
+                      <Td>{statusBadge(r)}</Td>
                       <Td>{channelLabel[r.channel] || r.channel}</Td>
                       <Td>{r.page || "-"}</Td>
                       <Td><Ellipsis title={r.first_message}>{r.first_message}</Ellipsis></Td>
@@ -1295,23 +1441,69 @@ function Conversations({ token, channels, zh }: { token: string; channels: Chann
         {open && (
           <WideModal onClick={(e) => e.stopPropagation()}>
             <ModalTitle>{L("Conversation", "对话")}</ModalTitle>
-            <div style={{ fontSize: "0.8125rem", color: "#5c6b7a" }}>
-              {channelLabel[open.channel] || open.channel} · {open.page || "-"} · {fmt(open.started_at)}
-            </div>
-            <Transcript>
-              {open.messages.map((m, i) => (
-                <div key={i} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                  {m.content && <Bubble $mine={m.role === "user"}>{m.content}</Bubble>}
-                  <ReplyImages images={m.images} />
-                  {m.role === "assistant" && (m.fallback || m.error) && (
-                    <TestMeta $error={!!m.error}>{m.error || L("Fallback reply", "备用回复")}</TestMeta>
-                  )}
-                </div>
-              ))}
+            <ChatMeta>
+              <span>
+                {channelLabel[open.channel] || open.channel} · {open.page || "-"} · {fmt(open.started_at)} ·{" "}
+                {open.visitor_online ? L("Visitor online", "访客在线") : L("Visitor has left", "访客已离开")}
+              </span>
+              {statusBadge(open)}
+            </ChatMeta>
+            <Transcript ref={logRef} aria-live="polite">
+              {open.messages.map((m, i) => {
+                if (m.role === "event") {
+                  return (
+                    <EventLine key={i}>
+                      {m.event === "joined" ? L(`${m.name} joined the chat`, `${m.name} 加入了对话`)
+                        : m.event === "left" ? L(`${m.name} left. The AI is answering again.`, `${m.name} 已离开，AI 恢复回复。`)
+                          : L("Visitor asked to talk to a person", "访客请求转人工")}
+                    </EventLine>
+                  );
+                }
+                const ours = m.role !== "user";
+                return (
+                  <Turn key={i} $ours={ours}>
+                    {open.messages[i - 1]?.role !== m.role && (
+                      <Who>{m.role === "user" ? L("Visitor", "访客") : m.role === "staff" ? m.name : "AI"}</Who>
+                    )}
+                    {m.content && <Bubble $mine={m.role === "staff"}>{m.content}</Bubble>}
+                    <ReplyImages images={m.images} />
+                    {m.role === "assistant" && (m.fallback || m.error) && (
+                      <TestMeta $error={!!m.error}>{m.error || L("Fallback reply", "备用回复")}</TestMeta>
+                    )}
+                  </Turn>
+                );
+              })}
             </Transcript>
-            <ModalActions>
+            {open.mine ? (
+              <>
+                <TestInputRow onSubmit={(e) => { e.preventDefault(); if (draft.trim()) act("reply", { message: draft.trim() }); }}>
+                  <FormInput
+                    autoFocus
+                    value={draft}
+                    maxLength={2000}
+                    aria-label={L("Reply to the visitor", "回复访客")}
+                    placeholder={L("Reply to the visitor", "回复访客")}
+                    onChange={(e) => setDraft(e.target.value)}
+                  />
+                  <PrimaryButton type="submit" disabled={busy || !draft.trim()} style={{ width: "auto" }}>{L("Send", "发送")}</PrimaryButton>
+                </TestInputRow>
+                <Hint>{L("The AI is paused while you are here. It takes over again if you leave, close this page for 3 minutes, or don't reply for 15 minutes.", "您在对话中时 AI 已暂停。您离开、关闭此页面 3 分钟或 15 分钟未回复后，AI 将恢复回复。")}</Hint>
+              </>
+            ) : open.status === "staff" ? (
+              <Hint>{L(`${open.staff_name} is answering this visitor.`, `${open.staff_name} 正在回复该访客。`)}</Hint>
+            ) : (
+              <Hint>{open.visitor_online
+                ? L("The AI is answering. Join to reply yourself.", "AI 正在回复。加入后可亲自回复。")
+                : L("The visitor has left, so they may not see a reply.", "访客已离开，可能看不到回复。")}</Hint>
+            )}
+            <ModalActions style={{ marginTop: "1.25rem" }}>
               <ModalButton $danger onClick={remove}>{L("Delete", "删除")}</ModalButton>
-              <ModalButton $primary onClick={() => setOpen(null)}>{L("Close", "关闭")}</ModalButton>
+              <ModalButton onClick={() => setOpen(null)}>{L("Close", "关闭")}</ModalButton>
+              {open.mine ? (
+                <ModalButton $primary disabled={busy} onClick={() => act("leave")}>{L("Hand back to AI", "交还给 AI")}</ModalButton>
+              ) : open.status !== "staff" && (
+                <ModalButton $primary disabled={busy} onClick={() => act("join")}>{L("Join chat", "加入对话")}</ModalButton>
+              )}
             </ModalActions>
           </WideModal>
         )}

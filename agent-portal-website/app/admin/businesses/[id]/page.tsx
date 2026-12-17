@@ -497,6 +497,22 @@ const BUSINESS_STATUS_OPTIONS = [
   { value: 'suspended', label: 'Suspended' },
 ];
 
+const PromoRow = styled.div`
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid #eef2f7;
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.375rem 0 0.25rem;
+    font-size: 0.9375rem;
+    color: #0a3655;
+    cursor: pointer;
+  }
+`;
+
 const InternalToggle = styled.button`
   display: flex;
   align-items: center;
@@ -766,6 +782,8 @@ interface Business {
   contact_phone?: string;
   contact_name?: string;
   notes?: string;
+  // Agreed to promotional messages; read by the broadcast tool
+  broadcast_allowed?: boolean;
   eftposIntegration?: string;
   alipayOption?: string;
   alipayOther?: string;
@@ -1099,7 +1117,7 @@ export default function BusinessDetailPage() {
         Authorization: `Bearer ${token}`,
       };
 
-      const changes: { status?: string; notes?: string; name?: string; abn?: string } = {};
+      const changes: { status?: string; notes?: string; name?: string; abn?: string; broadcast_allowed?: boolean } = {};
       if (business.status !== originalBusiness?.status) changes.status = business.status;
       const notes = (business.notes || '').trim();
       if (notes !== (originalBusiness?.notes || '')) changes.notes = notes;
@@ -1107,6 +1125,8 @@ export default function BusinessDetailPage() {
       if (name && name !== storeName) changes.name = name;
       const abn = (business.abn || '').trim();
       if (abn !== (originalBusiness?.abn || '').trim()) changes.abn = abn;
+      const broadcastAllowed = business.broadcast_allowed === true;
+      if (broadcastAllowed !== (originalBusiness?.broadcast_allowed === true)) changes.broadcast_allowed = broadcastAllowed;
 
       if (Object.keys(changes).length) {
         await axios.post(
@@ -1622,6 +1642,32 @@ export default function BusinessDetailPage() {
         </>
       )}
 
+      <PromoRow>
+        <InfoLabel>{lang === "zh" ? "促销信息" : "Promotional messages"}</InfoLabel>
+        {isEditMode && isInternal ? (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={business.broadcast_allowed === true}
+                onChange={(e) => handleBusinessChange('broadcast_allowed', e.target.checked)}
+              />
+              {lang === "zh" ? "客户同意接收促销信息" : "Customer agreed to receive promotions"}
+            </label>
+            <MutedText>
+              {lang === "zh"
+                ? "仅在客户明确同意后勾选。客户要求停止时请立即取消勾选。"
+                : "Tick only if they said yes. Untick it as soon as they ask to stop."}
+            </MutedText>
+          </>
+        ) : (
+          <InfoValue>
+            {business.broadcast_allowed === true
+              ? (lang === "zh" ? "已同意" : "Agreed")
+              : (lang === "zh" ? "未同意" : "Not agreed")}
+          </InfoValue>
+        )}
+      </PromoRow>
     </Card>
 
   </>

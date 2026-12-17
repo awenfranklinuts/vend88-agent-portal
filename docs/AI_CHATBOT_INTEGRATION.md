@@ -2,7 +2,7 @@
 
 > **For:** Chatbot API developer
 > **From:** Vend88 (Agent Portal)
-> **Date:** 11 December 2026
+> **Date:** 17 December 2026
 > **Status:** Vend88 side built. Waiting for the chatbot API.
 
 The Vend88 website already has an AI chat bubble. Admins set up the assistant in the Agent Portal under **AI Management**: its name, instructions, knowledge and which modules show the chat. Right now every message gets a fixed "fallback" reply, because no chatbot is connected.
@@ -90,6 +90,14 @@ Admins can change the instructions and knowledge at any time in the portal. Each
 | `images[].alt` | string | No | Short description, used for accessibility and as the hover text. Max 200 characters. |
 
 Images show as thumbnails in the chat, and a visitor can click one to open it full size. A reply can be images only, with `reply` as an empty string. Earlier images are **not** sent back to you in `messages`, which carries text only.
+
+**When our staff join a chat**
+
+Vend88 staff can join a website chat from the Agent Portal and answer the visitor themselves. You don't need to build anything for this:
+
+- While staff are in the chat, we do not call your endpoint for that `session_id`.
+- When they leave, calls start again. What staff said is included in `messages` with the role `assistant`, so your bot knows what the visitor was already told.
+- If staff join while your bot is still working on an answer, that answer is not shown.
 
 **Errors and timeouts**
 

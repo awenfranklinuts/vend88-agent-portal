@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
-import { useAuth, isPortalUser, hasPermission } from "@/context/AuthContext";
+import { useAuth, isPortalUser, hasPermission, canSeeAllTeams } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import MainLayout from "@/components/layout/MainLayout";
 import AdminSidebar from "../../../components/layout/AdminSidebar";
+import CustomerApiKeys from "@/components/settings/CustomerApiKeys";
 
 const Container = styled.div`
   min-height: 100vh;
@@ -98,7 +99,7 @@ export default function SettingsPage() {
                 : "Configure system settings, user permissions, and application preferences."}
             </PageDescription>
           </ContentHeader>
-          {/* Add your settings content here */}
+          {canSeeAllTeams(adminProfile) && <CustomerApiKeys token={token} />}
         </MainContent>
       </Container>
     </MainLayout>
