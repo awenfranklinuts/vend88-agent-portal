@@ -5,6 +5,7 @@ import {
   AgentIcon,
   AiIcon,
   BlogIcon,
+  BroadcastIcon,
   BusinessIcon,
   CustomersIcon,
   HqIcon,
@@ -106,6 +107,21 @@ export const ADMIN_MODULES: AdminModule[] = [
     href: "/admin/quotations",
     icon: QuotationIcon,
     permission: "manage_quotations",
+  },
+  {
+    id: "broadcast",
+    section: "sales",
+    label: { en: "Promotion Broadcast", zh: "促销群发" },
+    description: {
+      en: "Write a promotion and check which stores' WeChat and WhatsApp groups can receive it.",
+      zh: "编写促销信息，并检查哪些店铺的微信群和 WhatsApp 群可以接收。",
+    },
+    href: "/admin/broadcast",
+    icon: BroadcastIcon,
+    // Super admins have it; admins only when granted. Administrators only
+    // (the API enforces both).
+    permission: "manage_broadcast",
+    internalOnly: true,
   },
 
   // Accounts

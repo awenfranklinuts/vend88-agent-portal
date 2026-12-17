@@ -8,6 +8,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import MainLayout from "@/components/layout/MainLayout";
 import AdminSidebar from "../../../components/layout/AdminSidebar";
 import CustomerApiKeys from "@/components/settings/CustomerApiKeys";
+import BroadcastConnection from "@/components/settings/BroadcastConnection";
 
 const Container = styled.div`
   min-height: 100vh;
@@ -99,7 +100,12 @@ export default function SettingsPage() {
                 : "Configure system settings, user permissions, and application preferences."}
             </PageDescription>
           </ContentHeader>
-          {canSeeAllTeams(adminProfile) && <CustomerApiKeys token={token} />}
+          {canSeeAllTeams(adminProfile) && (
+            <div style={{ display: "grid", gap: "1.5rem" }}>
+              <CustomerApiKeys token={token} />
+              <BroadcastConnection token={token} />
+            </div>
+          )}
         </MainContent>
       </Container>
     </MainLayout>

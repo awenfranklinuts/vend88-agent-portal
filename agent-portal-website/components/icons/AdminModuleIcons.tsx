@@ -128,6 +128,14 @@ export const AiIcon = () => (
   </svg>
 );
 
+export const BroadcastIcon = () => (
+  <svg {...iconProps}>
+    <path d="M3 11v2a1 1 0 0 0 1 1h3l7 4V6l-7 4H4a1 1 0 0 0-1 1z"/>
+    <path d="M18 9a4 4 0 0 1 0 6"/>
+    <path d="M7 14l1.5 5h2L9 14.5"/>
+  </svg>
+);
+
 export const BlogIcon = () => (
   <svg {...iconProps}>
     <path d="M12 20h9"/>
