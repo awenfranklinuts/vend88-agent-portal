@@ -1,30 +1,39 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import axios from "axios";
 import { useAuth, isPortalUser, hasPermission, canSeeAllTeams } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { useToast } from "@/context/ToastContext";
 import MainLayout from "@/components/layout/MainLayout";
 import AdminSidebar from "@/components/layout/AdminSidebar";
 import {
   Container, MainContent, ContentHeader, PageTitle, PageDescription, LoadingText,
   PrimaryButton, SecondaryButton, SearchInput, FormTextarea, FormLabel,
+  Modal, ModalContent, ModalTitle, ModalActions, ModalButton,
 } from "@/components/ui/AdminPageLayout";
 
 /**
- * Promotion Broadcast: write a promotion, pick stores' groups, and check whether
- * each could receive it. Nothing is sent from here yet - the sending service has
- * only opened its check. Backend: routes/broadcast.js.
+ * Promotion Broadcast: write a promotion, pick stores' groups, check that each
+ * can receive it, then send it. Sending needs a passed check of that exact
+ * message and those groups, and a confirmation. Every send is listed below with
+ * each group's result. Backend: routes/broadcast.js.
  */
 
 type Channel = "wechat" | "whatsapp";
 type State = "not_linked" | "consent_unverified" | "offline" | "ready" | "unknown";
 interface Store { account_id: string; business_name: string; status: string; broadcast_allowed: boolean; }
 interface Target { account_id: string; channel: Channel; }
-interface Check { ready: boolean; sending_enabled: boolean; targets: (Target & { state: State })[]; }
+type SendState = "pending" | "sending" | "sent" | "failed" | "expired" | "cancelled" | "unconfirmed";
+interface Sent {
+  id: string; message: string; reason: string; sent_by: string; created_at: string; can_retry: boolean;
+  status: "unknown" | "queued" | "done" | "refused";
+  targets: (Target & { business_name: string; state: SendState })[];
+}
+interface Check { request_id: string; binding_revision: number | null; ready: boolean; sending_enabled: boolean; targets: (Target & { state: State })[]; }
 
 const CHANNELS: { id: Channel; en: string; zh: string }[] = [
   { id: "wechat", en: "WeChat", zh: "微信" },
@@ -194,13 +203,67 @@ const ErrorText = styled.p`
   color: #b91c1c;
 `;
 
+const Quote = styled.div`
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0.75rem 0 1.25rem;
+  padding: 0.875rem 1rem;
+  border-radius: 10px;
+  background: #f1f5f9;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: #0a3655;
+  white-space: pre-wrap;
+  word-break: break-word;
+`;
+
+const GroupList = styled.ul`
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: #0a3655;
+`;
+
+const SentRow = styled.li`
+  padding: 1.25rem 0;
+
+  & + & {
+    border-top: 1px solid #eef2f7;
+  }
+
+  p {
+    margin: 0.25rem 0 0.625rem;
+    max-width: 80ch;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    color: #0a3655;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+`;
+
+const GroupResult = styled.div`
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #0a3655;
+`;
+
+const SendText = styled.span<{ $tone: "good" | "wait" | "bad" }>`
+  font-weight: 600;
+  color: ${p => p.$tone === "good" ? "#047857" : p.$tone === "bad" ? "#b91c1c" : "#b45309"};
+`;
+
 const auto = { width: "auto" };
+const REFRESH_MS = 6000;
+const fmt = (iso: string) => new Date(iso).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" });
 const keyOf = (t: Target) => `${t.channel}:${t.account_id}`;
 
 export default function BroadcastPage() {
   const router = useRouter();
   const { token, role, isLoading, adminProfile } = useAuth();
   const { lang } = useLanguage();
+  const { showToast } = useToast();
   const zh = lang === "zh";
   const L = (en: string, zhText: string) => (zh ? zhText : en);
 
@@ -216,6 +279,11 @@ export default function BroadcastPage() {
   const [check, setCheck] = useState<Check | null>(null);
   const [checkError, setCheckError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [sent, setSent] = useState<{ rows: Sent[]; total: number; limit: number } | null>(null);
+  const [sentPage, setSentPage] = useState(1);
+  const [sentError, setSentError] = useState(false);
+  const [retrying, setRetrying] = useState("");
 
   const allowed = !!token && isPortalUser(role) && canSeeAllTeams(adminProfile) && hasPermission(adminProfile, "manage_broadcast");
 
@@ -238,6 +306,30 @@ export default function BroadcastPage() {
   }, [token]);
 
   useEffect(() => { if (allowed) load(); }, [allowed, load]);
+
+  // Only the newest request may fill the list
+  const sentRequest = useRef(0);
+  const loadSent = useCallback(async () => {
+    const n = ++sentRequest.current;
+    try {
+      const res = await axios.post("/api/broadcast/history", { token, page: sentPage });
+      if (n !== sentRequest.current) return;
+      setSent({ rows: res.data.data, total: res.data.total, limit: res.data.limit });
+      setSentError(false);
+    } catch {
+      if (n === sentRequest.current) setSentError(true);
+    }
+  }, [token, sentPage]);
+
+  useEffect(() => { if (allowed) loadSent(); }, [allowed, loadSent]);
+
+  // Keep asking while something on the page has no final result
+  const waiting = !!sent?.rows.some((m) => m.status === "queued" || m.status === "unknown");
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(loadSent, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [waiting, loadSent]);
 
   const nameOf = useMemo(() => new Map((stores || []).map((s) => [s.account_id, s.business_name])), [stores]);
   const shown = useMemo(() => {
@@ -268,6 +360,67 @@ export default function BroadcastPage() {
     }
   };
 
+  const send = async () => {
+    if (!check || busy) return;
+    setBusy(true);
+    setCheckError("");
+    try {
+      const res = await axios.post("/api/broadcast/send", {
+        token, message, targets, request_id: check.request_id, binding_revision: check.binding_revision,
+      });
+      const result: Sent = res.data.data;
+      if (result.status === "refused") {
+        setCheck(null);
+        setCheckError(`${L("Nothing was sent.", "未发送任何信息。")} ${result.reason}`);
+      } else {
+        setCheck(null);
+        setMessage("");
+        setTargets([]);
+        showToast(
+          result.status === "unknown"
+            ? L("We couldn't confirm it was accepted. See Sent promotions below.", "无法确认是否已受理，请查看下方发送记录。")
+            : L("Handed over for sending. Results show below.", "已提交发送，结果见下方。"),
+          result.status === "unknown" ? "error" : "success"
+        );
+      }
+    } catch (err: any) {
+      if (err?.response?.data?.message && err.response.status < 500) {
+        setCheck(null);
+        setCheckError(err.response.data.message);
+      } else {
+        // The check is kept: sending again uses the same id, so it cannot go out twice
+        setCheckError(L("We lost the connection while sending. Look under Sent promotions first. If it isn't there, press Send again; it won't go out twice.", "发送时连接中断。请先查看下方发送记录；如没有记录，可再次点击发送，不会重复发送。"));
+      }
+    } finally {
+      setConfirming(false);
+      setBusy(false);
+      if (sentPage === 1) loadSent(); else setSentPage(1);
+    }
+  };
+
+  const retry = async (id: string) => {
+    setRetrying(id);
+    try {
+      await axios.post("/api/broadcast/retry", { token, id });
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || L("That didn't work. Please try again.", "操作失败，请重试。"), "error");
+    } finally {
+      setRetrying("");
+      loadSent();
+    }
+  };
+
+  const sendText: Record<SendState, { label: string; tone: "good" | "wait" | "bad" }> = {
+    pending: { label: L("Waiting to send", "等待发送"), tone: "wait" },
+    sending: { label: L("Sending", "发送中"), tone: "wait" },
+    sent: { label: L("Sent", "已发送"), tone: "good" },
+    failed: { label: L("Failed", "发送失败"), tone: "bad" },
+    expired: { label: L("Expired, not sent", "已过期，未发送"), tone: "bad" },
+    cancelled: { label: L("Cancelled", "已取消"), tone: "bad" },
+    unconfirmed: { label: L("Not confirmed. Look in the group before sending again.", "结果不确定，请先到群内核对再决定是否重发。"), tone: "bad" },
+  };
+  const channelName = (id: Channel) => { const c = CHANNELS.find((x) => x.id === id)!; return zh ? c.zh : c.en; };
+
   const stateText: Record<State, { label: string; help: string }> = {
     ready: { label: L("Ready", "已就绪"), help: L("This group can receive the message.", "该群可以接收信息。") },
     not_linked: { label: L("No group linked", "未绑定群组"), help: L("Link this store's group in Interface, then check again.", "请在 Interface 中为该店铺绑定群组后重新检查。") },
@@ -294,7 +447,7 @@ export default function BroadcastPage() {
           <ContentHeader>
             <PageTitle>{title}</PageTitle>
             <PageDescription>
-              {L("Write a promotion and check which stores' groups can receive it. Nothing is sent yet.", "编写促销信息，并检查哪些店铺的群组可以接收。目前不会发送任何信息。")}
+              {L("Write a promotion and send it to stores' WeChat and WhatsApp groups.", "编写促销信息，并发送到店铺的微信群和 WhatsApp 群。")}
             </PageDescription>
           </ContentHeader>
 
@@ -359,10 +512,24 @@ export default function BroadcastPage() {
                 <FormTextarea id="bc-message" rows={8} value={message} disabled={busy} onChange={(e) => { resetCheck(); setMessage(e.target.value); }} />
                 <Counter $over={over}>{text.length} / {limits.message}</Counter>
                 <Actions>
-                  <PrimaryButton type="button" onClick={run} disabled={busy || !connected || !text || over || !targets.length} style={auto}>
-                    {busy ? L("Checking...", "检查中...") : L("Check groups", "检查群组")}
-                  </PrimaryButton>
-                  <Note>{L("Sending will be added here once it opens.", "正式发送开放后将在此处提供。")}</Note>
+                  {check?.ready ? (
+                    <PrimaryButton type="button" onClick={() => setConfirming(true)} disabled={busy} style={auto}>
+                      {L("Send...", "发送...")}
+                    </PrimaryButton>
+                  ) : (
+                    <PrimaryButton type="button" onClick={run} disabled={busy || !connected || !text || over || !targets.length} style={auto}>
+                      {busy ? L("Checking...", "检查中...") : L("Check groups", "检查群组")}
+                    </PrimaryButton>
+                  )}
+                  <Note>
+                    {!check
+                      ? L("Checking doesn't send anything.", "检查不会发送任何信息。")
+                      : check.ready
+                        ? L("Every group is ready.", "所有群组均已就绪。")
+                        : check.targets.every((t) => t.state === "ready")
+                          ? L("Every group is ready, but sending isn't open on the broadcast service yet.", "所有群组均已就绪，但群发服务尚未开放正式发送。")
+                          : L("Fix or untick the groups below that aren't ready, then check again.", "请处理或取消下方未就绪的群组，然后重新检查。")}
+                  </Note>
                 </Actions>
                 {checkError && <ErrorText role="alert">{checkError}</ErrorText>}
                 {check && (
@@ -383,6 +550,72 @@ export default function BroadcastPage() {
               </Card>
             </Grid>
           )}
+
+          <Card style={{ marginTop: "1.5rem" }}>
+            <Heading>{L("Sent promotions", "发送记录")}</Heading>
+            {sentError && <ErrorText role="alert">{L("Couldn't load the latest results.", "加载最新结果失败。")} <button type="button" onClick={loadSent}>{L("Try again", "重试")}</button></ErrorText>}
+            {sent && sent.rows.length === 0 && <Note>{L("Nothing has been sent yet.", "暂无发送记录。")}</Note>}
+            {sent && sent.rows.length > 0 && (
+              <>
+                <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                  {sent.rows.map((m) => (
+                    <SentRow key={m.id}>
+                      <Note>{fmt(m.created_at)} · {m.sent_by}</Note>
+                      <p>{m.message}</p>
+                      {m.status === "refused" ? (
+                        <GroupResult>
+                          <SendText $tone="bad">{L("Not sent", "未发送")}</SendText> {m.reason}
+                          <br />{m.targets.map((t) => `${t.business_name} · ${channelName(t.channel)}`).join(", ")}
+                        </GroupResult>
+                      ) : m.targets.map((t) => (
+                        <GroupResult key={keyOf(t)}>
+                          {t.business_name} · {channelName(t.channel)}{" "}
+                          {m.status === "unknown"
+                            ? <SendText $tone="wait">{L("Not confirmed yet", "尚未确认")}</SendText>
+                            : <SendText $tone={sendText[t.state].tone}>{sendText[t.state].label}</SendText>}
+                        </GroupResult>
+                      ))}
+                      {m.status === "unknown" && (
+                        <Actions>
+                          {m.can_retry && (
+                            <SecondaryButton type="button" onClick={() => retry(m.id)} disabled={!!retrying} style={auto}>
+                              {retrying === m.id ? L("Trying...", "重试中...") : L("Try again", "重试")}
+                            </SecondaryButton>
+                          )}
+                          <Note>{L("The broadcast service didn't confirm this. Trying again can't send it twice.", "群发服务未确认受理。重试不会重复发送。")}</Note>
+                        </Actions>
+                      )}
+                    </SentRow>
+                  ))}
+                </ul>
+                {sent.total > sent.limit && (
+                  <Actions>
+                    <SecondaryButton type="button" disabled={sentPage <= 1} onClick={() => setSentPage(sentPage - 1)} style={auto}>{L("Previous", "上一页")}</SecondaryButton>
+                    <Note>{sentPage} / {Math.ceil(sent.total / sent.limit)}</Note>
+                    <SecondaryButton type="button" disabled={sentPage * sent.limit >= sent.total} onClick={() => setSentPage(sentPage + 1)} style={auto}>{L("Next", "下一页")}</SecondaryButton>
+                  </Actions>
+                )}
+              </>
+            )}
+          </Card>
+
+          <Modal $show={confirming && !!check} onClick={() => !busy && setConfirming(false)}>
+            {confirming && check && (
+              <ModalContent role="dialog" aria-modal="true" aria-label={L("Send this promotion?", "发送此促销信息？")} style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+                <ModalTitle>{L("Send this promotion?", "发送此促销信息？")}</ModalTitle>
+                <Quote>{text}</Quote>
+                <FormLabel as="div">{L(`Goes to ${check.targets.length} ${check.targets.length === 1 ? "group" : "groups"}`, `将发送到 ${check.targets.length} 个群`)}</FormLabel>
+                <GroupList>
+                  {check.targets.map((t) => <li key={keyOf(t)}>{nameOf.get(t.account_id) || t.account_id} · {channelName(t.channel)}</li>)}
+                </GroupList>
+                <Note>{L("Everyone in these groups will see it. It can't be taken back from here.", "群内所有人都会看到，且无法从此处撤回。")}</Note>
+                <ModalActions style={{ marginTop: "1.5rem" }}>
+                  <ModalButton disabled={busy} onClick={() => setConfirming(false)}>{L("Cancel", "取消")}</ModalButton>
+                  <ModalButton $primary disabled={busy} onClick={send}>{busy ? L("Sending...", "发送中...") : L("Send now", "立即发送")}</ModalButton>
+                </ModalActions>
+              </ModalContent>
+            )}
+          </Modal>
         </MainContent>
       </Container>
     </MainLayout>

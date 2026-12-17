@@ -113,8 +113,8 @@ export const ADMIN_MODULES: AdminModule[] = [
     section: "sales",
     label: { en: "Promotion Broadcast", zh: "促销群发" },
     description: {
-      en: "Write a promotion and check which stores' WeChat and WhatsApp groups can receive it.",
-      zh: "编写促销信息，并检查哪些店铺的微信群和 WhatsApp 群可以接收。",
+      en: "Write a promotion and send it to stores' WeChat and WhatsApp groups.",
+      zh: "编写促销信息，并发送到店铺的微信群和 WhatsApp 群。",
     },
     href: "/admin/broadcast",
     icon: BroadcastIcon,
