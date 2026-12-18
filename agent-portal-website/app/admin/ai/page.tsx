@@ -991,7 +991,7 @@ export default function AiManagementPage() {
                     <FormInput
                       id="ai-key"
                       type="password"
-                      autoComplete="off"
+                      autoComplete="new-password"
                       placeholder={settings.connection.api_key_set ? L(`Saved (${settings.connection.api_key_hint}) - type to replace`, `已保存（${settings.connection.api_key_hint}）- 输入以替换`) : L("Optional", "可选")}
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
@@ -1009,7 +1009,7 @@ export default function AiManagementPage() {
                   <FormInput
                     id="ai-site-key"
                     type="password"
-                    autoComplete="off"
+                    autoComplete="new-password"
                     placeholder={settings.connection.site_key_set ? L(`Saved (${settings.connection.site_key_hint}) - type to replace`, `已保存（${settings.connection.site_key_hint}）- 输入以替换`) : L("Optional", "可选")}
                     value={siteKey}
                     onChange={(e) => setSiteKey(e.target.value)}
