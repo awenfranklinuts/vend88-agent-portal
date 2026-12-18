@@ -51,14 +51,17 @@ interface ConversationRow {
   message_count: number; fallback_count: number; first_message: string;
   status: ChatStatus; staff_name: string; visitor_online: boolean;
 }
-type ChatStatus = "ai" | "waiting" | "missed" | "staff";
+type ChatStatus = "ai" | "waiting" | "missed" | "staff" | "message";
 interface OpenConversation {
   id: string; channel: string; page: string; started_at: string;
   status: ChatStatus; staff_name: string; mine: boolean; visitor_online: boolean;
+  left_message: LeftMessage | null;
   messages: ChatMessage[];
 }
+/** Details a visitor left for the team to get back to them */
+interface LeftMessage { name: string; contact: string; message: string; at: string; open: boolean; done_by: string; done_at: string | null; }
 interface ChatImage { url: string; alt?: string; }
-interface ChatMessage { role: "user" | "assistant" | "staff" | "event"; name?: string; event?: "joined" | "left" | "requested" | null; content: string; at?: string; fallback?: boolean; error?: string | null; images?: ChatImage[]; }
+interface ChatMessage { role: "user" | "assistant" | "staff" | "event"; name?: string; event?: "joined" | "left" | "requested" | "offline" | "message_left" | null; content: string; at?: string; fallback?: boolean; error?: string | null; images?: ChatImage[]; }
 
 /* ─── Styles ─── */
 
@@ -516,6 +519,48 @@ const Who = styled.span`
   color: #5c6b7a;
 `;
 
+const LeftBox = styled.div<{ $open: boolean }>`
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px solid ${(p) => (p.$open ? "#f5c26b" : "#e5e7eb")};
+  background: ${(p) => (p.$open ? "#fff8eb" : "#f9fafb")};
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  align-items: flex-start;
+  font-size: 0.875rem;
+`;
+const LeftHead = styled.div`
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+  span { color: #6b7280; font-size: 0.8rem; }
+`;
+const LeftGrid = styled.div`
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
+  width: 100%;
+  word-break: break-word;
+  & > span:nth-child(odd) { color: #6b7280; }
+`;
+const LeftDone = styled.div`
+  color: #6b7280;
+  font-size: 0.8rem;
+`;
+const LinkButton = styled.button`
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: #111827;
+  text-decoration: underline;
+  cursor: pointer;
+  &:disabled { opacity: 0.5; cursor: default; }
+`;
+
 const EventLine = styled.div`
   align-self: center;
   text-align: center;
@@ -823,9 +868,9 @@ export default function AiManagementPage() {
                                   checked={website.allow_staff_request}
                                   onChange={(e) => setWebsite({ ...website, allow_staff_request: e.target.checked })}
                                 />
-                                {L('Show "Talk to a person"', "显示“转人工”")}
+                                {L('Let visitors ask for a person', "允许访客转人工")}
                               </CheckLabel>
-                              <Hint>{L("Visitors who press it show as Waiting under Conversations. Turn it on only when someone is watching for them. You can join any chat either way.", "点击后，访客会在“对话记录”中显示为等待中。请在有人值守时开启。无论是否开启，您都可以加入任何对话。")}</Hint>
+                              <Hint>{L('Shows a "Talk to a person" button, and typing "转人工" or "talk to a human" does the same. If someone has the portal open, the visitor waits under Conversations and the AI pauses until you join and hand back. If nobody has, they are asked to leave their details instead. Visitors can leave a message either way when the AI cannot answer.', "显示“转人工”按钮，访客输入“转人工”或“talk to a human”效果相同。有同事打开门户时，访客在“对话记录”中排队，AI 暂停，直到您加入并交还。无人在线时，请访客留下联系方式。AI 无法回答时，访客也可以留言。")}</Hint>
                             </FormGroup>
                             <Actions>
                               <PrimaryButton
@@ -1357,7 +1402,7 @@ function Conversations({ token, channels, zh, onWaiting }: { token: string; chan
     }
   };
 
-  const act = async (action: "join" | "leave" | "reply", extra: Record<string, unknown> = {}) => {
+  const act = async (action: "join" | "leave" | "reply" | "follow-up", extra: Record<string, unknown> = {}) => {
     if (!open || busy) return;
     setBusy(true);
     try {
@@ -1389,6 +1434,7 @@ function Conversations({ token, channels, zh, onWaiting }: { token: string; chan
     staff: <Badge $tone="live">{r.staff_name}</Badge>,
     waiting: <Badge $tone="warn">{L("Waiting", "等待中")}</Badge>,
     missed: <Badge $tone="off">{L("Missed request", "未接请求")}</Badge>,
+    message: <Badge $tone="warn">{L("Left a message", "访客留言")}</Badge>,
     ai: <span>AI</span>,
   })[r.status];
   const pages = Math.max(1, Math.ceil(total / limit));
@@ -1405,6 +1451,7 @@ function Conversations({ token, channels, zh, onWaiting }: { token: string; chan
           <option value="">{L("Any status", "所有状态")}</option>
           <option value="waiting">{L("Waiting for staff", "等待人工")}</option>
           <option value="staff">{L("With staff", "人工服务中")}</option>
+          <option value="message">{L("Messages to follow up", "待跟进留言")}</option>
         </FilterSelect>
       </FilterBar>
 
@@ -1469,6 +1516,27 @@ function Conversations({ token, channels, zh, onWaiting }: { token: string; chan
               </span>
               {statusBadge(open)}
             </ChatMeta>
+            {open.left_message && (
+              <LeftBox $open={open.left_message.open}>
+                <LeftHead>
+                  <strong>{open.left_message.open ? L("Message to follow up", "待跟进留言") : L("Message followed up", "留言已跟进")}</strong>
+                  <span>{fmt(open.left_message.at)}</span>
+                </LeftHead>
+                <LeftGrid>
+                  <span>{L("Name", "姓名")}</span><span>{open.left_message.name || "-"}</span>
+                  <span>{L("Contact", "联系方式")}</span><span>{open.left_message.contact}</span>
+                  <span>{L("Message", "留言")}</span><span style={{ whiteSpace: "pre-wrap" }}>{open.left_message.message}</span>
+                </LeftGrid>
+                {open.left_message.open ? (
+                  <ModalButton $primary disabled={busy} onClick={() => act("follow-up", { done: true })}>{L("Mark as followed up", "标记为已跟进")}</ModalButton>
+                ) : (
+                  <LeftDone>
+                    {L(`Done by ${open.left_message.done_by || "-"}`, `由 ${open.left_message.done_by || "-"} 完成`)}{open.left_message.done_at ? ` · ${fmt(open.left_message.done_at)}` : ""}
+                    {" "}<LinkButton type="button" disabled={busy} onClick={() => act("follow-up", { done: false })}>{L("Open again", "重新打开")}</LinkButton>
+                  </LeftDone>
+                )}
+              </LeftBox>
+            )}
             <Transcript ref={logRef} aria-live="polite">
               {open.messages.map((m, i) => {
                 if (m.role === "event") {
@@ -1476,7 +1544,9 @@ function Conversations({ token, channels, zh, onWaiting }: { token: string; chan
                     <EventLine key={i}>
                       {m.event === "joined" ? L(`${m.name} joined the chat`, `${m.name} 加入了对话`)
                         : m.event === "left" ? L(`${m.name} left. The AI is answering again.`, `${m.name} 已离开，AI 恢复回复。`)
-                          : L("Visitor asked to talk to a person", "访客请求转人工")}
+                          : m.event === "offline" ? L("Visitor asked for a person, but nobody was online. They were asked to leave a message.", "访客请求转人工，但无人在线，已请访客留言。")
+                            : m.event === "message_left" ? L("Visitor left a message (see above)", "访客已留言（见上方）")
+                              : L("Visitor asked to talk to a person. The AI is paused.", "访客请求转人工，AI 已暂停。")}
                     </EventLine>
                   );
                 }
@@ -1513,7 +1583,9 @@ function Conversations({ token, channels, zh, onWaiting }: { token: string; chan
             ) : open.status === "staff" ? (
               <Hint>{L(`${open.staff_name} is answering this visitor.`, `${open.staff_name} 正在回复该访客。`)}</Hint>
             ) : (
-              <Hint>{open.visitor_online
+              <Hint>{open.status === "waiting"
+                ? L("This visitor is waiting for a person. The AI is paused. Join to reply.", "该访客正在等待人工，AI 已暂停。请加入对话回复。")
+                : open.visitor_online
                 ? L("The AI is answering. Join to reply yourself.", "AI 正在回复。加入后可亲自回复。")
                 : L("The visitor has left, so they may not see a reply.", "访客已离开，可能看不到回复。")}</Hint>
             )}
